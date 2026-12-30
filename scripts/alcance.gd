@@ -11,9 +11,41 @@ const MOMENTOS_DASH: Array[float] = [0.1, 0.2, 0.3, 0.4, 0.45] ## Para chegar ce
 const DISTANCIA_MINIMA_DASH := 165.0
 const FOLGA_ALTURA := 12.0
 const TEMPO_DE_VIRAR := 0.1 ## Pousar e já correr para o outro lado.
+## Do alto do pulo até o pouso, a partir disto a queda é grande.
+const QUEDA_GRANDE := 250.0
 
 ## Ligado enquanto se cria o que vem depois de uma areia movediça.
 static var da_areia := false
+## O mesmo para o chão que escorrega, onde demora mais para pegar velocidade.
+static var do_gelo := false
+## Ligado só para medir o tempo de um salto entre plataformas: quanto da queda
+## rápida conta (ver Dificuldade.aproveita_queda). O alcance não muda, ele
+## continua sendo o da queda normal.
+static var queda_rapida := Vector2.ZERO
+
+
+## Do alto do pulo até o pouso de quem sai de "de" e cai em "para".
+static func altura_da_queda(de: Vector2, para: Vector2) -> float:
+	var v := _forca()
+	return v * v / (2.0 * Movimento.GRAVIDADE) + para.y - de.y
+
+
+## Quanto dura cair "altura" segurando para baixo, já descendo a "v0".
+static func _cair_rapido(altura: float, v0 := 0.0) -> float:
+	var g := Movimento.GRAVIDADE_QUEDA_RAPIDA
+	var maxima := Movimento.QUEDA_RAPIDA_MAXIMA
+	var acelera := (maxima - v0) / g
+	var ate_o_maximo := v0 * acelera + g * acelera * acelera / 2.0
+	if altura <= ate_o_maximo:
+		return (-v0 + sqrt(v0 * v0 + 2.0 * g * maxf(0.0, altura))) / g
+	return acelera + (altura - ate_o_maximo) / maxima
+
+
+## Tira do tempo normal a parte da queda rápida que conta. Nunca fica abaixo do
+## que leva para andar "vao" de lado.
+static func _apressado(normal: float, vertical: float, vao: float, altura_da_queda: float) -> float:
+	var rapido := minf(normal, maxf(vertical, maxf(0.0, vao) / Movimento.VELOCIDADE + TEMPO_DE_VIRAR))
+	return lerpf(normal, rapido, queda_rapida.y if altura_da_queda >= QUEDA_GRANDE else queda_rapida.x)
 
 
 static func _forca() -> float:
@@ -44,7 +76,7 @@ static func _voo_dash(descida: float) -> float:
 
 
 ## Cada dash possível: x = distância, y = tempo no ar.
-static func _voos_dash(descida: float, momentos: Array[float] = [0.3, 0.4, 0.45]) -> Array[Vector2]:
+static func _voos_dash(descida: float, momentos: Array[float] = [0.3, 0.4, 0.45], vao := 0.0) -> Array[Vector2]:
 	var g := Movimento.GRAVIDADE
 	var voos: Array[Vector2] = []
 	for t in momentos:
@@ -58,7 +90,8 @@ static func _voos_dash(descida: float, momentos: Array[float] = [0.3, 0.4, 0.45]
 			if raiz < 0.0:
 				continue
 			var queda := (v + sqrt(raiz)) / g
-			voos.append(Vector2(Movimento.VELOCIDADE * (t + queda) + avanco, t + queda + Movimento.DASH_DURACAO))
+			var tempo := _apressado(t + queda, t + _cair_rapido(topo + descida, v), vao - avanco, topo + descida)
+			voos.append(Vector2(Movimento.VELOCIDADE * (t + queda) + avanco, tempo + Movimento.DASH_DURACAO))
 	return voos
 
 
@@ -191,7 +224,12 @@ static func voo_do_barril(barril: Vector2, angulo: float, para: Vector2, tempo_d
 ## Quem pousa no último instante, na ponta errada, só corre um pouco antes de a
 ## plataforma sumir. Devolve de onde o salto dele sai, já descontado o que falta.
 static func saida_atrasada(de: Vector2, para: Vector2, folga: float) -> Vector2:
-	var corre := Movimento.VELOCIDADE * maxf(0.0, folga - TEMPO_DE_VIRAR)
+	var tempo := maxf(0.0, folga - TEMPO_DE_VIRAR)
+	var corre := Movimento.VELOCIDADE * tempo
+	if do_gelo:
+		var pegando := Movimento.VELOCIDADE / Movimento.ACELERACAO_NO_GELO
+		corre = Movimento.ACELERACAO_NO_GELO * tempo * tempo / 2.0 if tempo < pegando \
+			else Movimento.VELOCIDADE * (tempo - pegando / 2.0)
 	return de - Vector2(signf(para.x - de.x) * maxf(0.0, Plataforma.LARGURA - corre), 0.0)
 
 
@@ -199,7 +237,9 @@ static func saida_atrasada(de: Vector2, para: Vector2, folga: float) -> Vector2:
 static func tempo_caindo(de: Vector2, para: Vector2) -> float:
 	var queda := sqrt(2.0 * maxf(0.0, para.y - de.y) / Movimento.GRAVIDADE)
 	var vao := absf(para.x - de.x) - Plataforma.LARGURA
-	return queda if Movimento.VELOCIDADE * queda >= vao else INF
+	if Movimento.VELOCIDADE * queda < vao:
+		return INF
+	return _apressado(queda, _cair_rapido(para.y - de.y), vao, para.y - de.y)
 
 
 ## O mesmo salto usando o dash para chegar antes: ele corta a subida do pulo.
@@ -210,7 +250,7 @@ static func tempo_com_dash(de: Vector2, para: Vector2, largura_alvo := Plataform
 		return INF # Perto demais: o dash passaria direto.
 	var vao := distancia - (Plataforma.LARGURA + largura_alvo) / 2.0
 	var curto := INF
-	for voo in _voos_dash(para.y - de.y - FOLGA_ALTURA, MOMENTOS_DASH):
+	for voo in _voos_dash(para.y - de.y - FOLGA_ALTURA, MOMENTOS_DASH, vao):
 		if voo.x - FOLGA_DASH >= vao:
 			curto = minf(curto, voo.y)
 	return curto
@@ -221,12 +261,15 @@ static func tempo_com_dash(de: Vector2, para: Vector2, largura_alvo := Plataform
 static func tempo_de_salto(de: Vector2, para: Vector2, largura_alvo := Plataforma.LARGURA) -> float:
 	if esforco(de, para, largura_alvo) <= 0.5:
 		var v := _forca()
-		return (v + sqrt(maxf(0.0, v * v + 2.0 * Movimento.GRAVIDADE * (para.y - de.y)))) / Movimento.GRAVIDADE
+		var g := Movimento.GRAVIDADE
+		var queda := v * v / (2.0 * g) + para.y - de.y
+		return _apressado((v + sqrt(maxf(0.0, v * v + 2.0 * g * (para.y - de.y)))) / g, v / g + _cair_rapido(queda),
+			absf(para.x - de.x) - (Plataforma.LARGURA + largura_alvo) / 2.0, queda)
 	# Com dash: o voo mais curto que chega lá.
 	var vao := absf(para.x - de.x) - (Plataforma.LARGURA + largura_alvo) / 2.0
 	var curto := INF
 	var longo := 0.0
-	for voo in _voos_dash(para.y - de.y):
+	for voo in _voos_dash(para.y - de.y, [0.3, 0.4, 0.45], vao):
 		longo = maxf(longo, voo.y)
 		if voo.x - FOLGA_DASH >= vao:
 			curto = minf(curto, voo.y)

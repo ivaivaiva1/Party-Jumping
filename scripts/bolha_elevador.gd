@@ -42,11 +42,24 @@ func _physics_process(delta: float) -> void:
 
 
 func _draw() -> void:
-	draw_circle(Vector2.ZERO, RAIO, Color(0.75, 0.45, 1.0, 0.3))
-	draw_arc(Vector2.ZERO, RAIO, 0.0, TAU, 40, Color(0.85, 0.65, 1.0, 0.95), 3.0, true)
-	draw_arc(Vector2.ZERO, RAIO - 8.0, PI * 1.08, PI * 1.45, 10, Color(1, 1, 1, 0.85), 4.0, true)
-	if not subindo: # Seta: esta leva para cima.
-		draw_polyline(PackedVector2Array([Vector2(-10, 4), Vector2(0, -8), Vector2(10, 4)]), Color(1, 1, 1, 0.7), 3.0)
+	var borda := PackedVector2Array()
+	for i in 48:
+		borda.append(_na_borda(TAU * i / 48.0, 0.0))
+	draw_colored_polygon(borda, Color(0.75, 0.45, 1.0, 0.3))
+	borda.append(borda[0]) # Fecha o contorno.
+	draw_polyline(borda, Color(0.85, 0.65, 1.0, 0.95), 3.0, true)
+	var brilho := PackedVector2Array()
+	for i in 11:
+		brilho.append(_na_borda(lerpf(PI * 1.08, PI * 1.45, i / 10.0), 8.0))
+	draw_polyline(brilho, Color(1, 1, 1, 0.85), 4.0, true)
+
+
+## Ponto do contorno neste ângulo, "para_dentro" pixels antes da borda. A forma
+## ondula como a de uma bolha de sabão; é só o desenho, o toque usa RAIO.
+func _na_borda(angulo: float, para_dentro: float) -> Vector2:
+	var onda := sin(angulo * 3.0 + idade * 5.0) * 1.2 + sin(angulo * 5.0 - idade * 7.0) * 0.6
+	var achata := sin(idade * 3.5) * 0.035 # Alterna entre mais larga e mais alta.
+	return Vector2.from_angle(angulo) * (RAIO + onda - para_dentro) * Vector2(1.0 + achata, 1.0 - achata)
 
 
 func topo() -> float:

@@ -70,6 +70,8 @@ func _ajuste() -> Array:
 
 
 func _draw() -> void:
+	if jogador.na_bolha(): # Dentro da bolha que sobe, a dele não aparece.
+		return
 	var ajuste := _ajuste()
 	var centro: Vector2 = ajuste[0]
 	var tamanho: Vector2 = ajuste[1]

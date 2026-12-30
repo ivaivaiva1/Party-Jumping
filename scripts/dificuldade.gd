@@ -17,6 +17,15 @@ const CURVA: Array[Vector2] = [
 const DASH_A_PARTIR_DE := 40.0
 const CHANCE_DASH := 0.2
 const CHANCE_DASH_POR_PONTO := 0.01
+## Numa queda grande, o tempo da plataforma desconta uma parte do que se ganha
+## segurando para baixo. Cada ponto é (dificuldade, parte descontada): 30% no 40,
+## 70% no 80, e segue subindo no mesmo passo. Abaixo do primeiro, nada. Em queda
+## de pulo comum o jogo não espera a setinha.
+const CORTE_DA_QUEDA_COMECO := Vector2(40, 0.3)
+const CORTE_DA_QUEDA_80 := Vector2(80, 0.7)
+## Acima disto, a queda grande também perde folga: sobra só esta parte dela.
+const QUEDA_GRANDE_A_PARTIR_DE := 70.0
+const FOLGA_NA_QUEDA_GRANDE := 0.0
 ## Barril azul (o disparo pede um dash quando a força acaba): a chance começa em
 ## x no início do mundo e chega a y na dificuldade BARRIL_AZUL_CHEIO.
 const CHANCE_BARRIL_AZUL := Vector2(0.5, 1.0)
@@ -52,6 +61,15 @@ static func chance_dash(dificuldade: float) -> float:
 	if dificuldade <= DASH_A_PARTIR_DE:
 		return 0.0
 	return minf(1.0, CHANCE_DASH + CHANCE_DASH_POR_PONTO * (dificuldade - DASH_A_PARTIR_DE))
+
+
+## x = quanto da queda rápida conta numa queda comum; y = numa queda grande.
+static func aproveita_queda(dificuldade: float) -> Vector2:
+	var de := CORTE_DA_QUEDA_COMECO
+	var ate := CORTE_DA_QUEDA_80
+	if dificuldade < de.x:
+		return Vector2.ZERO
+	return Vector2(0.0, clampf(remap(dificuldade, de.x, ate.x, de.y, ate.y), 0.0, 1.0))
 
 
 static func chance_dash_barril(dificuldade: float) -> float:

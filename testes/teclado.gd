@@ -420,7 +420,7 @@ func _testar_floresta(j: Jogador) -> void:
 		_congelar()
 		await _quadros(1)
 	j.estado = Movimento.Estado.new()
-	j.estado.pos = Vector2(agua.x, t.topo() - 40.0)
+	j.estado.pos = Vector2(t.position.x, t.topo() - 40.0)
 	j.position = j.estado.pos
 	await _quadros(20)
 	_ver("pousa no tronco", j.tronco == t and j.estado.no_chao)
@@ -430,7 +430,7 @@ func _testar_floresta(j: Jogador) -> void:
 	_tecla(KEY_D, true)
 	await _quadros(5)
 	_tecla(KEY_D, false)
-	_ver("dá para andar no tronco", j.tronco == t and j.position.x > agua.x + 5.0)
+	_ver("dá para andar no tronco", j.tronco == t and j.position.x > t.position.x + 5.0)
 	_tecla(KEY_SPACE, true)
 	await _quadros(3)
 	_ver("Espaço pula do tronco", j.tronco == null and j.estado.vel.y < -400.0)

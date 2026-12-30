@@ -147,7 +147,7 @@ script = ExtResource("7_srya6")
 texture_filter = 1
 position = Vector2(660, 0)
 scale = Vector2(2.5, 2.5)
-offset = Vector2(0, -30)
+offset = Vector2(0, -10)
 script = ExtResource("6")
 skin = "8 - blankey"
 
@@ -157,7 +157,7 @@ show_behind_parent = true
 texture_filter = 2
 position = Vector2(0, -6.4)
 scale = Vector2(0.4, 0.4)
-offset = Vector2(0, -55.13)
+offset = Vector2(0, -5)
 script = ExtResource("7_srya6")
 
 [node name="6 - Rolling Nero" type="AnimatedSprite2D" parent="MostruarioSkins" unique_id=50431451]
@@ -251,15 +251,6 @@ theme_override_colors/font_color = Color(1, 0.36, 0.26, 1)
 theme_override_font_sizes/font_size = 28
 text = "Pule para não cair"
 horizontal_alignment = 1
-
-[node name="Jogar" type="Button" parent="Interface/Menu" unique_id=1742599103]
-layout_mode = 0
-offset_left = 480.0
-offset_top = 340.0
-offset_right = 800.0
-offset_bottom = 400.0
-theme_override_font_sizes/font_size = 26
-text = "Jogar"
 
 [node name="Assistir" type="Button" parent="Interface/Menu" unique_id=1986169181]
 layout_mode = 0

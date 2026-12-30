@@ -18,8 +18,12 @@ const LISTA: Array[Dictionary] = [
 		"topo": Color(0.5, 0.88, 0.36),
 		"placar": Color(0.13, 0.27, 0.19),
 		"floresta": true,
-		# Chance de cada salto ter o objeto. O que falta para 1 é salto simples.
-		"objetos": {"barril": 0.16, "cipo": 0.16, "cachoeira": 0.16, "areia": 0.16, "aranha": 0.16},
+		# Chance de vir um evento; o resto é plataforma. Em "objetos", o peso de
+		# cada evento entre eles.
+		"evento": 0.35,
+		"objetos": {"barril": 0.25, "cipo": 0.25, "cachoeira": 0.25, "aranha": 0.25},
+		# Chance de cada plataforma ser areia movediça, fora do sorteio acima.
+		"areia": 0.10,
 	},
 	{
 		"nome": "World 3 - Ice",

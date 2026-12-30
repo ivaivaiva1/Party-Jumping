@@ -6,11 +6,10 @@ signal mundo_completo
 
 const CENA_PLATAFORMA := preload("res://cenas/plataforma.tscn")
 const CENA_BARRIL := preload("res://cenas/barril.tscn")
-## Plataformas entre um objeto e outro igual a ele, no mínimo. As entidades
-## diferentes contam e podem vir em sequência.
-const ESPERA_MESMA_ENTIDADE := 4
 const CENA_CIPO := preload("res://cenas/cipo.tscn")
 const CENA_CACHOEIRA := preload("res://cenas/cachoeira.tscn")
+const CachoeiraAlt := preload("res://scripts/cachoeira_alt.gd")
+const CACHOEIRA_ALT := true ## Em teste, no lugar da original. false volta à original.
 const CENA_BOLHA := preload("res://cenas/bolha.tscn")
 const Floco := preload("res://scripts/floco.gd")
 ## Segundos entre um floco de neve e outro: x na dificuldade 0, y na 100.
@@ -73,7 +72,12 @@ const MOMENTO_FINAL := Vector2(0.1, 0.3)
 ## partir de onde (y na tela) o próximo passo tem que subir.
 const DEGRAU := 70.0
 const ALTURA_BAIXA := 470.0
-const CHANCE_DE_OUTRA_ARANHA := 0.5
+const CHANCE_DE_OUTRA_ARANHA := 0.7
+## Os eventos que podem vir logo depois de um cipó ou de uma cachoeira: os que
+## cabem no lugar onde a plataforma nasceria, já conferido como alcançável.
+const SEGUEM_OUTRO_EVENTO: Array[String] = ["barril", "aranha"]
+## A aranha age como plataforma: da cabeça dela saem também cipó e cachoeira.
+const SEGUEM_A_ARANHA: Array[String] = ["barril", "cipo", "cachoeira"]
 ## Distância mínima entre os centros: ou tanto para o lado, ou tanto na altura.
 const ESPACO_LIVRE := Vector2(200, 100)
 const ESPERA_DO_OBJETIVO_DA_ARANHA := 1.0 ## Segundos depois da aranha.
@@ -96,6 +100,14 @@ const DISTANCIA_ENTRE_BOTS := 22.0
 const PESSOAS := 2
 const NOMES_DE_PESSOA := ["Player 1", "Player 2"]
 
+# Modos do menu. Aventura: as pessoas e um bot tentam passar os mundos juntos,
+# quem cai volta na troca de mundo. Versus: quem cair primeiro perde.
+const PONTOS_POR_SEGUNDO := 10.0 ## Aventura, por segundo vivo, antes do multiplicador.
+const PAUSA_FIM := 3.0 ## Para ler o resultado da aventura ou do versus.
+## Final das ações de cada pessoa, na ordem das vagas.
+const TECLAS: Array[String] = ["", "_2", "_3", "_4"]
+const Selecao := preload("res://scripts/selecao.gd")
+
 var pontos := 0 ## Com vários bots, os do melhor deles.
 var dificuldade_fixa := -1.0 ## Os testes prendem a dificuldade em um valor.
 var _placar_dificuldade := Label.new()
@@ -109,6 +121,9 @@ var tempo_mundo := 0.0
 var mundo := 0 ## Posição em Mundos.LISTA.
 var mundo_inicial := 0
 var mundos_completos := 0
+var modo := "" ## "" é o normal (ou os bots), "aventura" ou "versus".
+var _soma_aventura: Array[float] = [] ## Os pontos de cada um, com as frações.
+var selecao := Selecao.new() ## Quem joga em cada modo.
 var objeto_teste := ""
 var _flocos := Node2D.new()
 var _ate_o_floco := 0.0
@@ -125,7 +140,7 @@ var _em_jogo := false
 var _atual: Node2D = null ## Plataforma ou Entidade. São só duas por vez.
 var _proxima: Node2D = null
 var _apresentados: Array[String] = [] ## Objetos que já apareceram neste mundo.
-var _ultima_vez := {} ## Por objeto, a ordem do último que apareceu.
+var _ultimo_evento := "" ## O último que saiu: não vem de novo em seguida.
 var _numero_partida := 0
 var _tempo_total := 0.0 ## Da partida inteira, com os respiros.
 var _respiro := 0.0 ## Quanto falta do respiro entre mundos.
@@ -150,15 +165,11 @@ func _ready() -> void:
 		return p.saida in [Bot.Saida.PULAR_JA, Bot.Saida.PULAR_DA_BORDA] and p.tempo_dash in DASH_AO_CIPO)
 	for i in NOMES.size():
 		_preparar_jogador(i)
-	$Interface/Menu/Jogar.pressed.connect(comecar.bind(false))
 	$Interface/Menu/Assistir.pressed.connect(comecar.bind(true))
 	$Interface/Menu/Assistir.text = "Assistir aos %d bots" % quantos_bots
 	var teste_skins := preload("res://scripts/teste_skins.gd").new()
 	teste_skins.jogo = self
 	add_child(teste_skins)
-	$Interface/Menu/MundoInicial.pressed.connect(func() -> void:
-		mundo_inicial = (mundo_inicial + 1) % Mundos.LISTA.size()
-		_mostrar_mundo_inicial())
 	_placar_dificuldade.position = Vector2(290, 6)
 	_placar_dificuldade.size.x = 400.0
 	_placar_dificuldade.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -166,10 +177,7 @@ func _ready() -> void:
 	$Interface.add_child(_placar_dificuldade)
 	$Interface.move_child(_placar_dificuldade, 0) # Atrás do menu.
 	_mostrar_mundo_inicial()
-	for i in PESSOAS:
-		var seletor := preload("res://scripts/seletor_skin.gd").new()
-		seletor.jogador = i
-		_menu.add_child(seletor)
+	_montar_menu()
 	_aviso_teste.position = Vector2(440, 684) # Embaixo: o alto já tem o tempo e o nome do mundo.
 	_aviso_teste.size.x = 400.0
 	_aviso_teste.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -183,8 +191,50 @@ func _ready() -> void:
 	_abrir_menu()
 
 
-func comecar(com_bot: bool) -> void:
-	_ultima_vez.clear()
+## Aventura e Versus abrem a tela de quem joga; o mundo inicial se escolhe com
+## as setas.
+func _montar_menu() -> void:
+	for dados: Array in [["Aventura", "aventura", 340.0], ["Versus", "versus", 406.0]]:
+		var botao := Button.new()
+		botao.name = dados[0]
+		botao.text = dados[0]
+		botao.position = Vector2(480, dados[2])
+		botao.size = Vector2(320, 54)
+		botao.add_theme_font_size_override("font_size", 26)
+		_menu.add_child(botao)
+		botao.pressed.connect(selecao.abrir.bind(dados[1]))
+	var assistir: Button = $Interface/Menu/Assistir
+	assistir.position = Vector2(480, 472)
+	assistir.size = Vector2(320, 54)
+	var nome: Button = $Interface/Menu/MundoInicial
+	nome.position = Vector2(480, 542)
+	nome.size = Vector2(320, 40)
+	nome.disabled = true # Só mostra o nome.
+	nome.focus_mode = Control.FOCUS_NONE
+	nome.add_theme_color_override("font_disabled_color", Color.WHITE)
+	for dados: Array in [["MundoAnterior", "<", 428.0, -1], ["MundoSeguinte", ">", 808.0, 1]]:
+		var seta := Button.new()
+		seta.name = dados[0]
+		seta.text = dados[1]
+		seta.position = Vector2(dados[2], 542)
+		seta.size = Vector2(44, 40)
+		seta.add_theme_font_size_override("font_size", 24)
+		_menu.add_child(seta)
+		seta.pressed.connect(_trocar_mundo_inicial.bind(dados[3]))
+	$Interface/Menu/Teclas.position.y = 592.0
+	selecao.jogo = self
+	_menu.add_child(selecao) # Por cima do resto do menu.
+
+
+func _trocar_mundo_inicial(passo: int) -> void:
+	mundo_inicial = posmod(mundo_inicial + passo, Mundos.LISTA.size())
+	_mostrar_mundo_inicial()
+
+
+func comecar(com_bot: bool, novo_modo := "") -> void:
+	modo = novo_modo
+	_ultimo_evento = ""
+	selecao.fechar()
 	_menu.hide()
 	_mostrar_teste()
 	_usar_bot(com_bot)
@@ -196,7 +246,7 @@ func _trocar_teste() -> void:
 	objeto_teste = OBJETOS_DE_TESTE[(OBJETOS_DE_TESTE.find(objeto_teste) + 1) % OBJETOS_DE_TESTE.size()]
 	_mostrar_teste()
 	if not _menu.visible:
-		_ultima_vez.clear()
+		_ultimo_evento = ""
 		_nova_partida()
 
 
@@ -215,7 +265,7 @@ func _unhandled_input(evento: InputEvent) -> void:
 		return
 	if evento is InputEventKey and evento.pressed and not evento.echo and evento.keycode in [KEY_2, KEY_KP_2]:
 		_acelerar(bot_ligado and not rapido)
-	elif evento.is_action_pressed("alternar_bot"):
+	elif evento.is_action_pressed("alternar_bot") and modo == "":
 		comecar(not bot_ligado)
 		get_viewport().set_input_as_handled()
 	elif evento.is_action_pressed("reiniciar"):
@@ -234,6 +284,8 @@ func _physics_process(delta: float) -> void:
 			_criar_proxima()
 	else:
 		tempo_mundo += delta
+		if modo == "aventura":
+			_somar_pontos(delta)
 	$Interface/Progresso.size.x = 1280.0 * minf(1.0, tempo_mundo / DURACAO_MUNDO)
 	_atualizar_textos()
 	_chao_da_bolha()
@@ -248,6 +300,7 @@ func _physics_process(delta: float) -> void:
 		# e o próximo nasce, como sempre, quando a plataforma antiga sumir.
 		_criar_destino(aranha)
 	_adiantar_o_chao()
+	_chao_da_cachoeira()
 	_sumir_com_aneis_usados()
 	_nevar(delta)
 	for j in em_campo:
@@ -276,13 +329,13 @@ func _mostrar_teclas() -> void:
 	$Interface/Menu/Teclas.text = "\n".join(linhas)
 
 
-func _teclas_de(acao: String) -> String:
+func _teclas_de(acao: String, so_teclado := false) -> String:
 	var nomes: Array[String] = []
 	for evento in InputMap.action_get_events(acao):
 		if evento is InputEventKey:
 			var codigo: Key = evento.physical_keycode if evento.physical_keycode else evento.keycode
 			nomes.append(OS.get_keycode_string(codigo))
-		else:
+		elif not so_teclado:
 			nomes.append(evento.as_text())
 	return " ou ".join(nomes)
 
@@ -328,16 +381,41 @@ func _acelerar(ligar: bool) -> void:
 
 func _usar_bot(ligar: bool) -> void:
 	bot_ligado = ligar
-	em_campo = jogadores.slice(0, quantos_bots if ligar else PESSOAS)
+	var vagas: Array = selecao.vagas[modo] if modo != "" else []
+	em_campo = jogadores.slice(0, quantos_bots if ligar else (vagas.size() if modo != "" else PESSOAS))
 	if not ligar:
 		_acelerar(false)
-	$Interface/Ajuda.text = ("2: velocidade 2x   " if ligar else "") + "Tab: trocar entre vocês e os bots   T: testar objeto   R: reiniciar   Esc: menu"
+	$Interface/Ajuda.text = ("2: velocidade 2x   " if ligar else "") \
+		+ ("Tab: trocar entre vocês e os bots   " if modo == "" else "") + "T: testar objeto   R: reiniciar   Esc: menu"
+	var pessoas := 0
 	for i in jogadores.size():
 		var j := jogadores[i]
-		j.bot = j.cerebro if ligar else null
+		var vaga: Dictionary = vagas[i] if i < vagas.size() else {}
+		var e_bot: bool = ligar or vaga.get("bot", false)
+		j.bot = j.cerebro if e_bot else null
+		if not e_bot:
+			j.teclas = TECLAS[pessoas]
+			pessoas += 1
+		j.usa_skin_fixa = not vaga.is_empty()
+		j.skin_fixa = vaga.get("skin", "")
 		# Cada cor é só para acompanhar os bots. Os players são iguais.
-		j.cor = CORES[i] if ligar else CORES[0]
+		j.cor = CORES[i] if ligar else cor_da_vaga(i, e_bot)
 		_placares[i].add_theme_color_override("font_color", j.cor)
+
+
+## Pessoas são todas iguais; cada bot tem uma cor que não é a delas.
+func cor_da_vaga(i: int, e_bot: bool) -> Color:
+	return CORES[maxi(i, 1)] if e_bot else CORES[0]
+
+
+## As teclas da pessoa de número "ordem", como estão no Mapa de Entrada.
+func controles(ordem: int) -> String:
+	var f := TECLAS[ordem]
+	var andar := ["cima", "esquerda", "baixo", "direita"].map(func(a: String) -> String: return _teclas_de(a + f, true))
+	var texto := "Anda: %s\nPula: %s\nDash: %s" % [" ".join(andar), _teclas_de("pular" + f, true), _teclas_de("dash" + f, true)]
+	if ordem >= 2:
+		texto += "\nou o controle %d" % (ordem - 1)
+	return texto
 
 
 func _abrir_menu() -> void:
@@ -348,7 +426,8 @@ func _abrir_menu() -> void:
 		j.hide()
 	_menu.show()
 	_mostrar_teste()
-	$Interface/Menu/Jogar.grab_focus()
+	selecao.fechar()
+	$Interface/Menu/Aventura.grab_focus()
 
 
 func _nova_partida() -> void:
@@ -361,6 +440,8 @@ func _nova_partida() -> void:
 		o.queue_free()
 	_limpar_flocos()
 	pontos = 0
+	_soma_aventura.resize(jogadores.size())
+	_soma_aventura.fill(0.0)
 	tempo_mundo = 0.0
 	mundos_completos = 0
 	_tempo_total = 0.0
@@ -374,25 +455,96 @@ func _nova_partida() -> void:
 		j.ativo = false
 		j.hide()
 	for i in em_campo.size():
-		var j := em_campo[i]
-		# Lado a lado na plataforma inicial; sozinho, fica no centro.
-		j.cerebro.desvio = (i - (em_campo.size() - 1) / 2.0) * DISTANCIA_ENTRE_BOTS
-		j.renascer(CENTRO + Vector2(j.cerebro.desvio, -Plataforma.ALTURA / 2.0 - Movimento.MEIO_CORPO - 0.5))
-		j.bolha.reiniciar()
-		j.bolha.ligada = bolha_ligada
-		j.cerebro.companheiros = em_campo.size() - 1
-		j.cerebro.vez = i
-		j.cerebro.reiniciar()
+		_nascer(i)
 	_em_jogo = true
 	_atualizar_textos()
 
 
-## A partida só acaba quando não sobra ninguém.
+## Põe o jogador de número i na plataforma do centro.
+func _nascer(i: int) -> void:
+	var j := em_campo[i]
+	# Lado a lado na plataforma inicial; sozinho, fica no centro.
+	j.cerebro.desvio = (i - (em_campo.size() - 1) / 2.0) * DISTANCIA_ENTRE_BOTS
+	j.renascer(CENTRO + Vector2(j.cerebro.desvio, -Plataforma.ALTURA / 2.0 - Movimento.MEIO_CORPO - 0.5))
+	j.bolha.reiniciar()
+	j.bolha.ligada = bolha_ligada
+	var bots := em_campo.filter(func(outro: Jogador) -> bool: return outro.bot != null)
+	j.cerebro.companheiros = maxi(0, bots.size() - 1)
+	j.cerebro.vez = maxi(0, bots.find(j))
+	j.cerebro.reiniciar()
+
+
+## Aventura, na troca de mundo: quem caiu volta, com os pontos que já tinha.
+func _reviver_mortos() -> void:
+	for i in em_campo.size():
+		var j := em_campo[i]
+		if j.ativo:
+			continue
+		var guardados := j.pontos
+		_nascer(i)
+		j.pontos = guardados
+		j.pisada = _atual.ordem
+
+
+## Quanto a dificuldade atual multiplica: x1 no começo do mundo (20), x4 no teto (80).
+func _multiplicador() -> float:
+	return maxf(1.0, _dificuldade() / 20.0)
+
+
+func _somar_pontos(delta: float) -> void:
+	for i in em_campo.size():
+		if em_campo[i].ativo:
+			_soma_aventura[i] += PONTOS_POR_SEGUNDO * _multiplicador() * delta
+			em_campo[i].pontos = int(_soma_aventura[i])
+			pontos = maxi(pontos, em_campo[i].pontos)
+
+
+func _nome_de(i: int) -> String:
+	if bot_ligado:
+		return NOMES[i]
+	var e_bot := jogadores[i].bot != null
+	var iguais := em_campo.filter(func(j: Jogador) -> bool: return (j.bot != null) == e_bot)
+	var numero := iguais.find(jogadores[i]) + 1
+	if e_bot:
+		return "Bot" if iguais.size() == 1 else "Bot %d" % numero
+	return "Player %d" % numero
+
+
+## Versus: quem cai sai; o último de pé vence. Os últimos juntos é empate.
+func _acabar_versus(caiu: Jogador) -> void:
+	var de_pe := em_campo.filter(func(j: Jogador) -> bool: return j != caiu and j.ativo and j.position.y <= 760.0)
+	if de_pe.size() > 1:
+		_atualizar_textos()
+		return
+	_em_jogo = false
+	var vencedor := "" if de_pe.is_empty() else _nome_de(em_campo.find(de_pe[0]))
+	for outro in em_campo:
+		if outro.position.y > 760.0:
+			outro.hide()
+		outro.ativo = false # O vencedor fica parado na tela.
+	_atualizar_textos()
+	_mostrar_aviso("%s venceu!" % vencedor if vencedor != "" else "Empate!", PAUSA_FIM - 0.5)
+	partida_acabou.emit(pontos)
+	_recomecar_em(PAUSA_FIM)
+
+
+func _recomecar_em(segundos: float) -> void:
+	var desta := _numero_partida
+	await get_tree().create_timer(segundos).timeout
+	# Se a pessoa já reiniciou ou voltou ao menu, não faz nada.
+	if desta == _numero_partida:
+		_nova_partida()
+
+
+## A partida só acaba quando não sobra ninguém (no versus, na primeira queda).
 func _morrer(j: Jogador) -> void:
 	j.ativo = false
 	j.hide()
 	j.fim = "caiu aos %d s do %s" % [int(tempo_mundo), _dados().nome.get_slice(" -", 0)]
 	_explodir(Vector2(j.position.x, 715), j.cor)
+	if modo == "versus":
+		_acabar_versus(j)
+		return
 	if em_campo.any(func(outro: Jogador) -> bool: return outro.ativo):
 		return
 	_em_jogo = false
@@ -400,7 +552,7 @@ func _morrer(j: Jogador) -> void:
 		bot_partidas += 1
 		bot_soma += pontos
 		bot_melhor = maxi(bot_melhor, pontos)
-	elif pontos > recorde and mundo_inicial == 0 and objeto_teste == "":
+	elif modo == "" and pontos > recorde and mundo_inicial == 0 and objeto_teste == "":
 		recorde = pontos
 		if salvar_recorde:
 			var arquivo := ConfigFile.new()
@@ -408,11 +560,14 @@ func _morrer(j: Jogador) -> void:
 			arquivo.save(ARQUIVO_RECORDE)
 	_atualizar_textos()
 	partida_acabou.emit(pontos)
-	var desta := _numero_partida
-	await get_tree().create_timer(PAUSA_MORTE).timeout
-	# Se a pessoa já reiniciou ou voltou ao menu, não faz nada.
-	if desta == _numero_partida:
-		_nova_partida()
+	if modo == "aventura":
+		var placar: Array[String] = []
+		for i in em_campo.size():
+			placar.append("%s: %d" % [_nome_de(i), em_campo[i].pontos])
+		_mostrar_aviso("Fim!  " + "   ".join(placar), PAUSA_FIM - 0.5)
+		_recomecar_em(PAUSA_FIM)
+	else:
+		_recomecar_em(PAUSA_MORTE)
 
 
 ## Nada aqui depende do jogador: só do relógio e das plataformas.
@@ -422,6 +577,8 @@ func _avancar() -> void:
 	_atual = _proxima
 	if _atual is BolhaElevador and not is_instance_valid(_atual.plataforma):
 		return # O chão depois da bolha só nasce com ela quase lá em cima.
+	if _atual is Cachoeira and not is_instance_valid(_atual.plataforma):
+		return # Quem está nela tem que se segurar nos troncos até quase o fim.
 	if _atual.ultima:
 		_concluir_mundo() # A próxima só nasce depois do respiro.
 	else:
@@ -433,7 +590,8 @@ func _ao_pousar(p: Node2D, j: Jogador) -> void:
 		_rachar(p)
 	if p.ordem <= j.pisada:
 		return
-	j.pontos += 1
+	if modo != "aventura": # Lá os pontos vêm do tempo vivo.
+		j.pontos += 1
 	j.pisada = p.ordem
 	pontos = maxi(pontos, j.pontos)
 	_atualizar_textos()
@@ -451,7 +609,7 @@ func _rachar(p: Plataforma) -> void:
 func _mundo_do_teste() -> int:
 	for i in Mundos.LISTA.size():
 		var dados: Dictionary = Mundos.LISTA[i]
-		if dados.objetos.has(objeto_teste) or (objeto_teste == "floco" and dados.get("gelo", false)):
+		if dados.objetos.has(objeto_teste) or (objeto_teste == "areia" and dados.has("areia")) or (objeto_teste == "floco" and dados.get("gelo", false)):
 			return i
 	return 0
 
@@ -493,12 +651,18 @@ func _atualizar_textos() -> void:
 	for i in _placares.size():
 		_placares[i].visible = i < em_campo.size()
 		if _placares[i].visible:
-			_placares[i].text = "%s: %d pontos" % [NOMES[i] if bot_ligado else NOMES_DE_PESSOA[i], jogadores[i].pontos]
+			_placares[i].text = "%s: %d pontos" % [_nome_de(i), jogadores[i].pontos]
 			if jogadores[i].fim != "":
 				_placares[i].text += ", " + jogadores[i].fim
+				if modo == "aventura":
+					_placares[i].text += " (volta no próximo mundo)"
 				_placares[i].modulate.a = 0.6
 			else:
 				_placares[i].modulate.a = 1.0
+	if modo == "aventura":
+		texto = "AVENTURA   Multiplicador: x%.1f" % _multiplicador()
+	elif modo == "versus":
+		texto = "VERSUS"
 	var segundos := int(_tempo_total)
 	$Interface/Info.text = "Tempo total: %d:%02d\n%s" % [segundos / 60, segundos % 60, texto]
 
@@ -520,6 +684,8 @@ func _concluir_mundo() -> void:
 	mundo = (mundo + 1) % Mundos.LISTA.size()
 	_respiro = RESPIRO
 	_entrar_no_mundo()
+	if modo == "aventura":
+		_reviver_mortos()
 	mundo_completo.emit()
 
 
@@ -534,11 +700,12 @@ func _entrar_no_mundo() -> void:
 	$Cenario.mostrar(_dados())
 	$Placar.add_theme_color_override("font_color", _dados().placar)
 	_atual.pintar(_dados().plataforma, _dados().topo)
+	_atual.no_gelo = _dados().get("gelo", false)
 	_mostrar_aviso(_dados().nome, maxf(1.2, _respiro - 0.5))
 
 
 func _mostrar_mundo_inicial() -> void:
-	$Interface/Menu/MundoInicial.text = "Começar no: %s" % Mundos.LISTA[mundo_inicial].nome
+	$Interface/Menu/MundoInicial.text = "%s" % Mundos.LISTA[mundo_inicial].nome
 
 
 # --- Plataformas ---
@@ -547,42 +714,54 @@ func _adicionar(pos: Vector2, vida: float, ja_solida := false) -> Plataforma:
 	var nova: Plataforma = CENA_PLATAFORMA.instantiate()
 	nova.configurar(pos, vida, ja_solida)
 	plataformas.add_child(nova)
+	nova.no_gelo = _dados().get("gelo", false)
 	nova.pintar(_dados().plataforma, _dados().topo)
 	return nova
 
 
 func _criar_proxima() -> void:
 	Alcance.da_areia = false
+	Alcance.do_gelo = false
 	if _atual is Entidade:
 		_criar_destino(_atual)
 		return
 	# Saindo da areia o pulo é baixo, e as contas de alcance precisam saber.
 	Alcance.da_areia = (_atual as Plataforma).areia
+	Alcance.do_gelo = (_atual as Plataforma).escorrega()
 	var objeto := "" if _mundo_no_fim() else _sortear_objeto()
 	if objeto_teste == "areia" and Alcance.da_areia:
 		objeto = "" # No teste, uma sim e uma não, como os outros eventos.
-	if objeto != "" and objeto not in _apresentados:
+	var criou := _criar_evento(objeto)
+	# O evento sorteado nem sempre cabe (a cachoeira pede altura): tenta outro,
+	# para a chance de vir um evento continuar a mesma.
+	if not criou and objeto != "" and objeto_teste == "" and _dados().has("evento"):
+		var outros: Array = _dados().objetos.keys()
+		var inicio := _sorteio.randi() % outros.size()
+		for i in outros.size():
+			var outro: String = outros[(inicio + i) % outros.size()]
+			if outro != objeto and _pode_repetir(outro) and _criar_evento(outro):
+				objeto = outro
+				criou = true
+				break
+	if criou and objeto not in _apresentados:
 		_apresentados.append(objeto)
-	var criou := false
-	match objeto:
-		"barril": criou = _criar_barril()
-		"cipo": criou = _criar_cipo()
-		"cachoeira": criou = _criar_cachoeira()
-		"aranha": criou = _criar_aranha()
-		"trampolim": criou = _criar_trampolim()
-		"bolha": criou = _criar_bolha()
-		"anel": criou = _criar_anel()
 	if criou:
-		_ultima_vez[objeto] = _proxima.ordem
+		_ultimo_evento = objeto
 		return
-	if objeto not in PLATAFORMAS_ESPECIAIS: # Essas são montadas abaixo.
-		_apresentados.erase(objeto) # Não coube desta vez: apresenta depois.
+	if objeto in PLATAFORMAS_ESPECIAIS and objeto not in _apresentados: # Montadas abaixo.
+		_apresentados.append(objeto)
 	var pos := _escolher_posicao(_atual.position)
 	var ultima := _mundo_no_fim() and pos == CENTRO
-	var tempos := _tempos(Alcance.tempo_de_salto(_saida_atrasada(pos), pos), Alcance.esforco(_atual.position, pos), ultima)
+	Alcance.queda_rapida = Dificuldade.aproveita_queda(_dificuldade())
+	var aperto := 1.0
+	if not ultima and _dificuldade() > Dificuldade.QUEDA_GRANDE_A_PARTIR_DE \
+			and Alcance.altura_da_queda(_atual.position, pos) >= Alcance.QUEDA_GRANDE:
+		aperto = Dificuldade.FOLGA_NA_QUEDA_GRANDE
+	var tempos := _tempos(Alcance.tempo_de_salto(_saida_atrasada(pos), pos), Alcance.esforco(_atual.position, pos), ultima, aperto)
 	if ultima:
 		tempos += Vector2(RESPIRO, RESPIRO)
 	var com_dash := Vector2.ZERO if ultima else _tempos_com_dash(pos)
+	Alcance.queda_rapida = Vector2.ZERO
 	var exige := com_dash != Vector2.ZERO and _sorteio.randf() < Dificuldade.chance_dash(_dificuldade())
 	if exige:
 		tempos = com_dash
@@ -595,21 +774,38 @@ func _criar_proxima() -> void:
 			"gelo_fino": _proxima.gelo_fino = true
 			"escorrega": _proxima.escorregadia = true
 		_proxima.pintar(_dados().plataforma, _dados().topo)
-		_ultima_vez[objeto] = _proxima.ordem
+		_ultimo_evento = objeto
+	elif not ultima:
+		_talvez_areia()
 	if ultima: # Já com a cara do mundo que vem.
 		var seguinte := Mundos.LISTA[(mundo + 1) % Mundos.LISTA.size()]
 		_proxima.pintar(seguinte.plataforma, seguinte.topo)
+
+
+## Monta o evento com este nome. Falso se não há o que montar ou se não coube.
+func _criar_evento(nome: String) -> bool:
+	match nome:
+		"barril": return _criar_barril()
+		"cipo": return _criar_cipo()
+		"cachoeira": return _criar_cachoeira()
+		"aranha": return _criar_aranha()
+		"trampolim": return _criar_trampolim()
+		"bolha": return _criar_bolha()
+		"anel": return _criar_anel()
+	return false
 
 
 ## A plataforma para onde a entidade leva. O lugar foi escolhido junto com a
 ## entidade, mas ela só nasce agora, quando a anterior some.
 func _criar_destino(e: Entidade) -> void:
 	if e is Aranha and not _mundo_no_fim() and _sorteio.randf() < CHANCE_DE_OUTRA_ARANHA and _criar_aranha(e):
-		_ultima_vez["aranha"] = _proxima.ordem
+		_ultimo_evento = "aranha"
 		return
 	# Quem sair só quando ela sumir também precisa chegar.
 	if e is Aranha:
 		_destino_da_aranha(e)
+	if (e is Cipo or e is Cachoeira or e is Aranha) and _evento_depois(e):
+		return
 	var chegando := e.sobrevida + e.voo_destino
 	if e is Aranha and e != _atual:
 		chegando += e.chegada # Ainda na plataforma: são dois saltos.
@@ -619,14 +815,67 @@ func _criar_destino(e: Entidade) -> void:
 	_proxima = _encadear(_adicionar(e.destino, 1.0), tempos.x, tempos.y)
 	_proxima.ordem = e.ordem + 1
 	e.plataforma = _proxima
+	_talvez_areia()
+
+
+## Depois de um cipó, de uma cachoeira ou de uma aranha (que não repetiu) também
+## pode vir outro evento, com a mesma chance. Depois do barril vem sempre plataforma.
+func _evento_depois(e: Entidade) -> bool:
+	if objeto_teste != "" or _mundo_no_fim():
+		return false
+	var servem := SEGUEM_A_ARANHA if e is Aranha else SEGUEM_OUTRO_EVENTO
+	var nome := _sortear_objeto(servem)
+	if nome == "":
+		return false
+	# Como na plataforma: se o sorteado não cabe, tenta outro.
+	if not _criar_depois(nome, e):
+		var achou := false
+		for outro in servem:
+			if outro != nome and _pode_repetir(outro) and _criar_depois(outro, e):
+				nome = outro
+				achou = true
+				break
+		if not achou:
+			return false
+	_proxima.ordem = e.ordem + 1
+	_ultimo_evento = nome
+	if nome not in _apresentados:
+		_apresentados.append(nome)
+	return true
+
+
+func _criar_depois(nome: String, e: Entidade) -> bool:
+	# Se a atual ainda não é a entidade, até ela falta um salto.
+	var ate_ela: float = e.chegada if e is Aranha and e != _atual else 0.0
+	# Onde a plataforma nasceria.
+	var chegando := e.sobrevida + e.voo_destino + ate_ela
+	match nome:
+		"barril": return _criar_barril(e, chegando)
+		"cipo": return _criar_cipo(e as Aranha, ate_ela)
+		"cachoeira": return _criar_cachoeira(e as Aranha, ate_ela)
+	var aranha := Aranha.new()
+	aranha.z_index = 6
+	# A cabeça fica onde seria o topo da plataforma.
+	aranha.configurar(e.destino + Vector2(0, Aranha.RAIO - Plataforma.ALTURA / 2.0), Vector2.ZERO)
+	aranha.chegada = chegando
+	_colocar_entidade(aranha, chegando, e.esforco_destino, 0.0, 0.0, 0.5)
+	return true
+
+
+## Toda plataforma comum do mundo pode ser areia movediça, inclusive a que vem
+## depois de uma entidade. Nos testes de um objeto só, não entra.
+func _talvez_areia() -> void:
+	if objeto_teste == "" and _sorteio.randf() < _dados().get("areia", 0.0):
+		(_proxima as Plataforma).virar_areia()
+		_proxima.pintar(_dados().plataforma, _dados().topo)
 
 
 ## x = ritmo: quanto a nova dura a mais que a atual. y = folga: quanto resta dela
 ## para quem saiu da atual no último instante e levou "chegando" até ela.
-func _tempos(chegando: float, esforco: float, ultima := false) -> Vector2:
+func _tempos(chegando: float, esforco: float, ultima := false, aperto := 1.0) -> Vector2:
 	var faixa: Vector2 = Dificuldade.valor("ritmo", 0.0) if ultima else _valor("ritmo")
 	# Os saltos longos ficam com mais folga, porque pedem corrida.
-	var folga := lerpf(_valor("folga").x, _valor("folga").y, esforco)
+	var folga := lerpf(_valor("folga").x, _valor("folga").y, esforco) * aperto
 	var ritmo := maxf(lerpf(faixa.x, faixa.y, esforco), chegando + folga)
 	return Vector2(ritmo, ritmo - chegando)
 
@@ -678,7 +927,14 @@ func _colocar_entidade(e: Entidade, chegando: float, esforco: float, uso: float,
 ## De onde sai o salto de quem chegou à atual no último instante. É o que
 ## garante que a próxima está ao alcance de todos. Não olha para o jogador.
 func _saida_atrasada(para: Vector2) -> Vector2:
-	return Alcance.saida_atrasada(_atual.position, para, _atual.folga)
+	return Alcance.saida_atrasada(_atual.position, para, _folga_atual())
+
+
+## No gelo fino, quem pisa no fim tem só o tempo de ele quebrar.
+func _folga_atual() -> float:
+	if _atual is Plataforma and _atual.gelo_fino:
+		return minf(_atual.folga, Plataforma.TEMPO_GELO_QUEBRAR)
+	return _atual.folga
 
 
 ## Passou o tempo do mundo: falta só a plataforma do centro.
@@ -688,15 +944,41 @@ func _mundo_no_fim() -> bool:
 
 # --- Objetos dos mundos ---
 
-## Já passaram plataformas bastantes desde o último igual?
+## Um evento só repete se não foi o último que saiu. (A aranha depois de aranha
+## não passa por aqui.)
 func _pode_repetir(nome: String) -> bool:
-	return not _ultima_vez.has(nome) or _atual.ordem - _ultima_vez[nome] >= ESPERA_MESMA_ENTIDADE
+	return nome != _ultimo_evento
+
+
+## Nos mundos com chance de "evento": primeiro decide se vem um, e só então qual,
+## fora o último que saiu (os ainda não vistos na frente). "entre"
+## limita quais servem.
+func _sortear_evento(entre: Array[String]) -> String:
+	if _sorteio.randf() >= _dados().evento:
+		return ""
+	var pesos: Dictionary = _dados().objetos
+	var livres: Array = pesos.keys().filter(
+		func(nome: String) -> bool: return (entre.is_empty() or nome in entre) and _pode_repetir(nome))
+	for nome: String in livres:
+		if nome not in _apresentados:
+			return nome
+	var total := 0.0
+	for nome: String in livres:
+		total += pesos[nome]
+	var sorte := _sorteio.randf() * total
+	for nome: String in livres:
+		sorte -= pesos[nome]
+		if sorte <= 0.0:
+			return nome
+	return ""
 
 
 ## Primeiro apresenta cada objeto do mundo uma vez; depois sorteia.
-func _sortear_objeto() -> String:
+func _sortear_objeto(entre: Array[String] = []) -> String:
 	if objeto_teste != "":
 		return objeto_teste
+	if _dados().has("evento"):
+		return _sortear_evento(entre)
 	var chances: Dictionary = _dados().objetos
 	for nome: String in chances:
 		if nome not in _apresentados and _pode_repetir(nome):
@@ -711,21 +993,22 @@ func _sortear_objeto() -> String:
 
 ## Sorteia um barril ao alcance e para onde ele está virado. A próxima plataforma
 ## vai para onde o disparo cai sozinho.
-func _criar_barril() -> bool:
+func _criar_barril(de: Entidade = null, ate_de := 0.0) -> bool:
 	# O mesmo sorteio das plataformas que exigem dash.
-	if _sorteio.randf() < Dificuldade.chance_dash_barril(_dificuldade()) and _tentar_barril(true):
+	if _sorteio.randf() < Dificuldade.chance_dash_barril(_dificuldade()) and _tentar_barril(true, de, ate_de):
 		return true
-	return _tentar_barril(false)
+	return _tentar_barril(false, de, ate_de)
 
 
-func _tentar_barril(exige_dash: bool) -> bool:
-	var origem := _atual.position
+## Com "de", o barril fica onde seria a plataforma depois daquela entidade.
+func _tentar_barril(exige_dash: bool, de: Entidade = null, ate_de := 0.0) -> bool:
+	var origem := de.destino if de else _atual.position
 	var limite := _esforco_maximo()
 	var simulados := 0
 	for tentativa in 400:
-		var pos_barril := _sortear(AREA_BARRIL)
-		if absf(pos_barril.x - origem.x) < 140.0 or Alcance.esforco_barril(origem, pos_barril) > limite \
-				or Alcance.esforco_barril(_saida_atrasada(pos_barril), pos_barril) > 1.0:
+		var pos_barril := origem - Vector2(0, Plataforma.ALTURA / 2.0 + Movimento.MEIO_CORPO) if de else _sortear(AREA_BARRIL)
+		if not de and (absf(pos_barril.x - origem.x) < 140.0 or Alcance.esforco_barril(origem, pos_barril) > limite \
+				or Alcance.esforco_barril(_saida_atrasada(pos_barril), pos_barril) > 1.0):
 			continue
 		var angulo := -deg_to_rad(_sorteio.randf_range(ANGULO_BARRIL.x, ANGULO_BARRIL.y))
 		if _sorteio.randf() < 0.5:
@@ -771,8 +1054,10 @@ func _tentar_barril(exige_dash: bool) -> bool:
 		barril.configurar(pos_barril, angulo)
 		barril.destino = pos
 		barril.dash = dash
-		_colocar_entidade(barril, Alcance.tempo_de_salto(_saida_atrasada(pos_barril), pos_barril, Alcance.LARGURA_OBJETO),
-			Alcance.esforco_barril(origem, pos_barril), 0.0, voo, 0.0)
+		var chegando := ate_de if de \
+			else Alcance.tempo_de_salto(_saida_atrasada(pos_barril), pos_barril, Alcance.LARGURA_OBJETO)
+		_colocar_entidade(barril, chegando,
+			de.esforco_destino if de else Alcance.esforco_barril(origem, pos_barril), 0.0, voo, 0.0)
 		return true
 	return false
 
@@ -901,6 +1186,17 @@ func _adiantar_o_chao() -> void:
 		return
 	_criar_destino(e)
 	e.durar(maxf(e.restante(), _proxima.restante())) # Fica enquanto der para ir.
+
+
+## O chão depois da cachoeira só nasce quando ela está acabando. É aqui também
+## que ele nasce, porque até lá não há próxima.
+func _chao_da_cachoeira() -> void:
+	if _respiro > 0.0 or not is_instance_valid(_proxima) or not _proxima is Cachoeira:
+		return
+	var c := _proxima as Cachoeira
+	if _atual != c or is_instance_valid(c.plataforma) or (c.restante() > Cachoeira.NASCE_O_CHAO and not c.saindo):
+		return
+	_criar_destino(c)
 
 
 ## Passaram todos os que ainda jogam: o anel some na hora. Só da vista, porque
@@ -1035,8 +1331,9 @@ func _criar_anel() -> bool:
 
 ## Ordem do caminho: plataforma atual, cipó no ponto mais perto dela, cipó no
 ## ponto mais longe e a próxima plataforma.
-func _criar_cipo() -> bool:
-	var origem := _atual.position
+## Com "de", sai do quique naquela aranha, que vale como uma plataforma.
+func _criar_cipo(de: Aranha = null, ate_de := 0.0) -> bool:
+	var origem := _cabeca(de) if de else _atual.position
 	var limite := _esforco_maximo()
 	var testados := 0
 	for tentativa in 400:
@@ -1047,14 +1344,14 @@ func _criar_cipo() -> bool:
 		var pos := _sortear(AREA)
 		if perto.y < 200.0 or longe.x < -CIPO_FORA_DA_TELA or longe.x > 1280.0 + CIPO_FORA_DA_TELA:
 			continue
-		if Alcance.esforco_barril(_saida_atrasada(perto), perto) > ESFORCO_MAXIMO_CIPO:
+		if not de and Alcance.esforco_barril(_saida_atrasada(perto), perto) > ESFORCO_MAXIMO_CIPO:
 			continue
 		if Alcance.esforco_barril(origem, perto) > minf(limite, ESFORCO_MAXIMO_CIPO):
 			continue
 		if Alcance.esforco(origem, pos) <= (1.0 if tentativa < 300 else 0.8):
 			continue
 		var ancora := Vector2(perto.x + lado * meio, ALTURA_ANCORA)
-		var chegando := Alcance.tempo_de_salto(_saida_atrasada(perto), perto, Alcance.LARGURA_OBJETO)
+		var chegando := ate_de + Alcance.tempo_de_salto(origem if de else _saida_atrasada(perto), perto, Alcance.LARGURA_OBJETO)
 		var chega_em: float = _atual.restante() + chegando - _sorteio.randf_range(MOMENTO_FINAL.x, MOMENTO_FINAL.y) / 2.0
 		var muda := lerpf(RITMO_DO_CIPO.x, RITMO_DO_CIPO.y, tentativa / 400.0)
 		var periodo := Cipo.periodo_para(ancora.distance_to(perto)) * _sorteio.randf_range(1.0 - muda, 1.0 + muda)
@@ -1084,7 +1381,7 @@ func _criar_cipo() -> bool:
 			return false
 		testados += 1
 		cipo.durar(chega_em + cipo.periodo)
-		if not _da_para_pegar(cipo):
+		if not (_da_pegar_do_quique(cipo, de, ate_de) if de else _da_para_pegar(cipo)):
 			cipo.free()
 			continue
 		# Uma ida e volta: dá tempo de ele pegar velocidade com alguém nele.
@@ -1102,6 +1399,25 @@ func _cipo_passa_na(cipo: Cipo, plataforma: Vector2) -> bool:
 			var a := lerpf(-cipo.amplitude, cipo.amplitude, i / 20.0)
 			var fim := cipo.position + Vector2(sin(a), cos(a)) * cipo.comprimento
 			if Geometry2D.get_closest_point_to_segment(corpo, cipo.position, fim).distance_to(corpo) < Cipo.TOQUE:
+				return true
+	return false
+
+
+## A cabeça da aranha, contada como o centro de uma plataforma.
+func _cabeca(a: Aranha) -> Vector2:
+	return Vector2(a.lugar.x, a.topo() + Plataforma.ALTURA / 2.0)
+
+
+## Como _da_para_pegar, para quem quica na aranha segurando o pulo.
+func _da_pegar_do_quique(cipo: Cipo, a: Aranha, desde: float) -> bool:
+	var e := Movimento.Estado.new()
+	e.pos = Vector2(a.lugar.x, a.topo() - Movimento.MEIO_CORPO)
+	e.vel = Vector2(0, -Aranha.IMPULSO_SEGURANDO)
+	for espera in 3:
+		for v: Bot.Plano in _pulos_ao_cipo:
+			var plano := v.copiar()
+			plano.alvo = cipo
+			if _previsor._simular(e, plano, null, desde + espera * 0.15) > 0.0:
 				return true
 	return false
 
@@ -1137,36 +1453,92 @@ func _algum_pulo_pega(e: Movimento.Estado, cipo: Cipo, atual: Plataforma, desde:
 
 ## A cachoeira fica no meio do caminho. O tronco passa por várias alturas,
 ## então a próxima precisa ser alcançável de cima e de mais abaixo.
-func _criar_cachoeira() -> bool:
-	var origem := _atual.position
+func _criar_cachoeira(de: Aranha = null, ate_de := 0.0) -> bool:
+	if CACHOEIRA_ALT:
+		return _criar_cachoeira_alt(de, ate_de)
+	var origem := _cabeca(de) if de else _atual.position
 	var limite := _esforco_maximo()
-	var velocidade: float = _valor("tronco")
-	var fundo := origem.y + velocidade * DESCIDA_GARANTIDA
+	var velocidade: float = _valor("tronco") * Cachoeira.PRESSA
+	var fundo := origem.y + velocidade * DESCIDA_GARANTIDA / Cachoeira.PRESSA
 	if fundo > FUNDO_DO_TRONCO:
 		return false
-	var espaco := Plataforma.LARGURA + 30.0
+	var espaco := (Cachoeira.LARGURA + Plataforma.LARGURA) / 2.0 + 25.0
 	for tentativa in 400:
 		var lado := 1.0 if _sorteio.randf() < 0.5 else -1.0
-		var x := origem.x + lado * _sorteio.randf_range(espaco, 340.0)
+		var x := origem.x + lado * _sorteio.randf_range(espaco, 380.0)
 		var pos := _sortear(AREA)
-		if (pos.x - x) * lado < espaco or Alcance.esforco(origem, Vector2(x, origem.y)) > limite \
-				or Alcance.esforco(_saida_atrasada(Vector2(x, origem.y)), Vector2(x, origem.y)) > 1.0:
+		# Entra pela coluna do lado da atual e pode sair por qualquer altura.
+		var meio := Vector2(x - lado * Cachoeira.COLUNA, origem.y)
+		if (pos.x - x) * lado < espaco or Alcance.esforco(origem, meio) > limite \
+				or (not de and Alcance.esforco(_saida_atrasada(meio), meio) > 1.0):
 			continue
-		if Alcance.esforco(Vector2(x, origem.y - 60.0), pos) > limite:
+		var saida := x + lado * Cachoeira.COLUNA
+		if Alcance.esforco(Vector2(saida, origem.y - 60.0), pos) > limite:
 			continue
-		if Alcance.esforco(Vector2(x, fundo), pos) > limite:
+		if Alcance.esforco(Vector2(saida, fundo), pos) > limite:
 			continue
 		if Alcance.esforco(origem, pos) <= (1.0 if tentativa < 300 else 0.8):
 			continue
-		var meio := Vector2(x, origem.y)
 		var cachoeira: Cachoeira = CENA_CACHOEIRA.instantiate()
 		cachoeira.pouso_mais_baixo = fundo - velocidade * TEMPO_NO_TRONCO
+		# O tempo sorteado conta a partir de quando a atual some.
+		cachoeira.duracao = _vez(_atual) + Cachoeira.sortear_duracao(_dificuldade(), _sorteio)
 		cachoeira.configurar(x, velocidade,
-			origem.y - _sorteio.randf_range(30.0, 90.0), _momento_final(), pos)
-		var de_baixo := Vector2(x, fundo)
-		_colocar_entidade(cachoeira, Alcance.tempo_de_salto(_saida_atrasada(meio), meio), Alcance.esforco(origem, meio),
+			origem.y - _sorteio.randf_range(30.0, 90.0), _momento_final() + ate_de, pos, -lado)
+		var de_baixo := Vector2(saida, fundo)
+		_colocar_entidade(cachoeira, ate_de + Alcance.tempo_de_salto(origem if de else _saida_atrasada(meio), meio), Alcance.esforco(origem, meio),
 			TEMPO_NO_TRONCO, Alcance.tempo_de_salto(de_baixo, pos), Alcance.esforco(de_baixo, pos))
+		cachoeira.durar(cachoeira.duracao)
 		return true
+	return false
+
+
+## Troncos pela tela toda. A plataforma seguinte é escolhida olhando onde eles
+## vão estar quando ela nascer: precisa estar ao alcance de qualquer um.
+func _criar_cachoeira_alt(de: Aranha = null, ate_de := 0.0) -> bool:
+	var origem := _cabeca(de) if de else _atual.position
+	var limite := _esforco_maximo()
+	var velocidade: float = _valor("tronco") * Cachoeira.PRESSA
+	if origem.y + velocidade * DESCIDA_GARANTIDA / Cachoeira.PRESSA > FUNDO_DO_TRONCO:
+		return false
+	velocidade *= CachoeiraAlt.RITMO
+	for caminho in 12:
+		var x := origem.x + (1.0 if _sorteio.randf() < 0.5 else -1.0) * _sorteio.randf_range(170.0, 340.0)
+		var meio := Vector2(x, origem.y)
+		if x < CachoeiraAlt.MARGEM or x > 1280.0 - CachoeiraAlt.MARGEM or Alcance.esforco(origem, meio) > limite \
+				or (not de and Alcance.esforco(_saida_atrasada(meio), meio) > 1.0):
+			continue
+		var cachoeira := CachoeiraAlt.new()
+		cachoeira.z_index = -2
+		cachoeira.pouso_mais_baixo = 620.0
+		# O tempo sorteado conta a partir de quando a atual some.
+		var vez := _vez(_atual)
+		cachoeira.duracao = vez + Cachoeira.sortear_duracao(_dificuldade(), _sorteio)
+		cachoeira.montar(x, velocidade, origem.y - _sorteio.randf_range(30.0, 90.0), _momento_final() + ate_de, _sorteio)
+		# Onde estarão os troncos quando a plataforma nascer.
+		var quando := cachoeira.duracao - Cachoeira.NASCE_O_CHAO
+		var apoios: Array[Vector2] = []
+		for t in cachoeira.troncos:
+			var topo := t.topo(quando)
+			if topo > 120.0 and topo < 620.0:
+				apoios.append(Vector2(t.position.x, topo + Plataforma.ALTURA / 2.0))
+		for tentativa in 200:
+			var pos := _sortear(AREA)
+			var pior := 0.0
+			var voo := 0.0
+			for apoio in apoios:
+				pior = maxf(pior, Alcance.esforco(apoio, pos))
+				if pior > limite:
+					break
+				voo = maxf(voo, Alcance.tempo_de_salto(apoio, pos))
+			if apoios.is_empty() or pior > limite:
+				continue
+			cachoeira.destino = pos
+			_colocar_entidade(cachoeira, ate_de + Alcance.tempo_de_salto(origem if de else _saida_atrasada(meio), meio),
+				Alcance.esforco(origem, meio), TEMPO_NO_TRONCO, voo, pior)
+			cachoeira.durar(cachoeira.duracao)
+			return true
+		cachoeira.free()
 	return false
 
 
@@ -1190,13 +1562,13 @@ func _outra_altura(y: float) -> float:
 
 func _escolher_posicao(origem: Vector2) -> Vector2:
 	var fim := _mundo_no_fim()
-	if fim and _serve(origem, CENTRO, _atual.folga):
+	if fim and _serve(origem, CENTRO, _folga_atual()):
 		return CENTRO
 	# Sorteia só a posição. Precisar ou não de dash é consequência dela.
 	for tentativa in 400:
 		var pos := _sortear(AREA)
 		# No fim do mundo, a próxima precisa dar passagem para o centro.
-		if _muda_de_altura(origem, pos, tentativa) and _livre(pos) and _serve(origem, pos, _atual.folga) and (not fim or _serve(pos, CENTRO, _valor("folga").x)):
+		if _muda_de_altura(origem, pos, tentativa) and _livre(pos) and _serve(origem, pos, _folga_atual()) and (not fim or _serve(pos, CENTRO, _valor("folga").x)):
 			return pos
 	# Praticamente impossível, mas nunca deixa o jogador sem saída.
 	var lado := 1.0 if origem.x < CENTRO.x else -1.0

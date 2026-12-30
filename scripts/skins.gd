@@ -14,6 +14,8 @@ const OLHAM_PARA_A_ESQUERDA := ["6 - Rolling Nero", "8 - Chi Chi the Bird"]
 ## Pastas fora do padrão do pack: tiras "idle_coco.png", sem a medida no nome.
 ## O valor é a largura de cada quadro (a altura é a da própria tira).
 const LARGURAS := {"Coco_anim": 22}
+## Parados, usam a mesma animação de quando andam.
+const PARADO_COMO_ANDANDO := ["5 - Vessa"]
 ## Nome mostrado, quando o da pasta não serve.
 const NOMES := {"Coco_anim": "Coco"}
 ## A bolha de proteção sem ajuste: centrada no corpo, a 16 pontos dos pés.
@@ -130,6 +132,8 @@ static func quadros(nome: String) -> SpriteFrames:
 	f.set_meta("ao_contrario", nome in OLHAM_PARA_A_ESQUERDA)
 	for animacao: String in ANIMACOES:
 		var dados: Array = ANIMACOES[animacao]
+		if animacao == "parado" and nome in PARADO_COMO_ANDANDO:
+			dados = ANIMACOES["andando"]
 		# Quem tem asas bate elas o tempo todo, e não toca o chão.
 		var asas := _tira(nome, ["Flapping_Wings"])
 		var tira := asas if asas else _tira(nome, dados[0])

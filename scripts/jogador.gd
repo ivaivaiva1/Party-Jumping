@@ -4,6 +4,7 @@ extends CharacterBody2D
 signal pousou(passo: Node2D) ## Plataforma ou Entidade.
 
 const Skins := preload("res://scripts/skins.gd")
+const Sobreposicao := preload("res://shaders/sobreposicao.gdshader")
 const ESPERA_CIPO := 0.6 ## Quem acabou de soltar o cipó não gruda de novo na hora.
 
 var estado := Movimento.Estado.new()
@@ -33,13 +34,19 @@ var _tempo_cipo := 0.0
 var altura_cipo := 1.0 ## Em que lugar do cipó está segurando (1 = a ponta).
 var objetos: Node2D ## Onde ficam as cachoeiras: dá para pousar nos troncos.
 var tronco: Tronco = null ## Em qual ele está em pé.
+var _turbinado := false ## No dash que passou pelo anel: rastro dourado.
 
 @onready var _corpo: Polygon2D = $Corpo
 var _sprite := AnimatedSprite2D.new()
 var _com_skin := false
 var _desloca := Vector2.ZERO ## O "offset" da skin, virada para o lado padrão.
 var skin_de_teste := "" ## A que o bot veste no teste de skins.
+var usa_skin_fixa := false ## Nos modos, a skin vem da vaga, pessoa ou bot.
+var skin_fixa := ""
 var teclas := "" ## Final das ações desta pessoa: "" é o WASD, "_2" são as setinhas.
+var _material := ShaderMaterial.new() ## Transparência onde um player cobre outro.
+static var _imagens := {} ## Quadro da skin -> imagem só dele, para o shader.
+static var _cheio: ImageTexture ## O quadrado é todo preenchido.
 
 
 func _ready() -> void:
@@ -47,6 +54,52 @@ func _ready() -> void:
 	_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_sprite.hide()
 	_corpo.add_child(_sprite)
+	add_to_group(&"jogadores")
+	_material.shader = Sobreposicao
+	for desenho: CanvasItem in [_corpo, $Corpo/Olho, _sprite]:
+		desenho.material = _material
+
+
+## Passa para o shader o desenho atual dos outros players.
+func _process(_delta: float) -> void:
+	var quantos := 0
+	if ativo and not escondido():
+		for outro: Jogador in get_tree().get_nodes_in_group(&"jogadores"):
+			if outro == self or not outro.ativo or outro.escondido() or quantos == 3 or outro.position.distance_to(position) > 128.0:
+				continue
+			var s := outro.silhueta()
+			_material.set_shader_parameter("desenho_%d" % quantos, s[0])
+			var conta: Transform2D = s[1]
+			_material.set_shader_parameter("eixos_%d" % quantos, Vector4(conta.x.x, conta.x.y, conta.y.x, conta.y.y))
+			_material.set_shader_parameter("origem_%d" % quantos, conta.origin)
+			quantos += 1
+	_material.set_shader_parameter("quantos", quantos)
+
+
+## O que está desenhado agora: a imagem e a conta que leva um ponto do mundo ao UV dela.
+func silhueta() -> Array:
+	var imagem: Texture2D
+	var no: Node2D = _corpo
+	var area := Rect2(-16, -32, 32, 32) # O quadrado, como no polígono do Corpo.
+	var espelhado := false
+	if _com_skin:
+		var quadro := _sprite.sprite_frames.get_frame_texture(_sprite.animation, _sprite.frame)
+		if not _imagens.has(quadro):
+			_imagens[quadro] = ImageTexture.create_from_image(quadro.get_image())
+		imagem = _imagens[quadro]
+		no = _sprite
+		area = Rect2(_sprite.offset - quadro.get_size() / 2.0, quadro.get_size())
+		espelhado = _sprite.flip_h
+	else:
+		if _cheio == null:
+			var branco := Image.create_empty(1, 1, false, Image.FORMAT_RGBA8)
+			branco.fill(Color.WHITE)
+			_cheio = ImageTexture.create_from_image(branco)
+		imagem = _cheio
+	var largura := -area.size.x if espelhado else area.size.x
+	var canto := area.position + Vector2(area.size.x if espelhado else 0.0, 0.0)
+	var uv := Transform2D(Vector2(largura, 0), Vector2(0, area.size.y), canto)
+	return [imagem, (no.get_global_transform() * uv).affine_inverse()]
 
 
 ## A pessoa usa a que escolheu no menu. Bot é quadrado, a não ser no teste.
@@ -56,7 +109,7 @@ func vestir(nome: String) -> void:
 
 
 func _aplicar_skin() -> void:
-	var nome := skin_de_teste if bot else Skins.escolhida(0 if teclas == "" else 1)
+	var nome := skin_fixa if usa_skin_fixa else (skin_de_teste if bot else Skins.escolhida(0 if teclas == "" else 1))
 	skin_vestida = nome
 	_com_skin = nome != ""
 	_sprite.visible = _com_skin
@@ -139,7 +192,7 @@ func _physics_process(delta: float) -> void:
 	var estava_no_chao := estado.no_chao
 	if estado.no_chao: # No ar, vale o chão de onde saiu.
 		estado.areia = tronco == null and apoio != null and apoio.areia
-		estado.gelo = tronco == null and apoio != null and apoio.escorregadia
+		estado.gelo = tronco == null and apoio != null and apoio.escorrega()
 	Movimento.passo(estado, entrada, delta)
 	if tronco:
 		if tronco.levar(estado, delta):
@@ -312,6 +365,10 @@ func dobrar_dash(anel: Anel) -> void:
 	estado.dash_restante += Movimento.DASH_EXTRA_DO_ANEL
 	cerebro.objeto_usado = anel
 	pousou.emit(anel)
+	# Só o visual: estica na direção do dash, rastro dourado e o estouro.
+	_turbinado = true
+	_corpo.scale = Vector2(1.9, 0.45) if absf(estado.dash_direcao.x) > 0.1 else Vector2(0.45, 1.9)
+	anel.estourar(self, estado.dash_direcao)
 
 
 func saltar_no_trampolim(t: Trampolim) -> void:
@@ -402,6 +459,8 @@ func _ler_teclado() -> Movimento.Entrada:
 
 func _animar(delta: float) -> void:
 	var alvo := Vector2.ONE
+	if estado.dash_restante <= 0.0:
+		_turbinado = false
 	if estado.dash_restante > 0.0:
 		alvo = Vector2(1.35, 0.7) if absf(estado.dash_direcao.x) > 0.1 else Vector2(0.7, 1.35)
 		_deixar_rastro()
@@ -411,8 +470,7 @@ func _animar(delta: float) -> void:
 			_deixar_rastro()
 	_corpo.scale = _corpo.scale.lerp(alvo, 1.0 - exp(-18.0 * delta))
 	$Corpo/Olho.position.x = 7.0 * estado.olhando
-	# Mais escuro quando o dash já foi gasto.
-	_corpo.color = cor if estado.dash_disponivel else cor.darkened(0.42)
+	_corpo.color = cor
 	_animar_skin(_animacao_da_vez())
 
 
@@ -448,8 +506,6 @@ func _animar_skin(animacao: String) -> void:
 		_sprite.offset.x = -_desloca.x # Espelha junto com o desenho.
 	if voo > 0.0:
 		_sprite.offset.y -= sin(Time.get_ticks_msec() / 160.0)
-	# Mais escuro quando o dash já foi gasto, como o quadrado.
-	_sprite.modulate = Color.WHITE if estado.dash_disponivel else Color(0.55, 0.55, 0.6)
 	if not _tem(animacao):
 		animacao = "parado"
 	if String(_sprite.animation) != animacao and _tem(animacao):
@@ -464,16 +520,16 @@ func _deixar_rastro() -> void:
 		copia.flip_h = _sprite.flip_h
 		copia.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		copia.offset = _sprite.offset
-		copia.modulate = Color(1, 1, 1, 0.45)
+		copia.modulate = Color(1.0, 0.8, 0.2, 0.8) if _turbinado else Color(1, 1, 1, 0.45)
 		r = copia
 	else:
 		var poligono := Polygon2D.new()
 		poligono.polygon = _corpo.polygon
-		poligono.color = Color(cor, 0.45)
+		poligono.color = Color(1.0, 0.8, 0.2, 0.8) if _turbinado else Color(cor, 0.45)
 		r = poligono
 	r.position = position + _corpo.position
 	r.scale = _corpo.scale * (_sprite.scale if _com_skin else Vector2.ONE)
 	get_parent().add_child(r)
 	var t := r.create_tween()
-	t.tween_property(r, "modulate:a", 0.0, 0.25)
+	t.tween_property(r, "modulate:a", 0.0, 0.4 if _turbinado else 0.25)
 	t.tween_callback(r.queue_free)

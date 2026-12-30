@@ -90,6 +90,8 @@ func _conferir() -> void:
 		if p.exige_dash:
 			_ritmos_dash.append(_ritmos[-1])
 			_so_pulando += int(_chegar_de(_jogo._atual, p, 1.0, true) > 0.0)
+	if _jogo._atual is Entidade and p is Entidade:
+		return # Evento logo depois de evento: o lugar é o da plataforma, já conferido.
 	if _jogo._atual is Entidade:
 		var de: Entidade = _jogo._atual
 		_anotar("do %s para a plataforma %s" % [_nome(de), faixa], _sair(de, p), de, p)
@@ -136,7 +138,7 @@ func _sair(de: Entidade, p: Plataforma) -> float:
 	while t < de.restante():
 		var e := Movimento.Estado.new()
 		if true:
-			e.pos = Vector2(de.x - signf(p.position.x - de.x) * Plataforma.LARGURA / 2.0, tronco.topo(t) - Movimento.MEIO_CORPO)
+			e.pos = Vector2(tronco.position.x - signf(p.position.x - tronco.position.x) * Tronco.LARGURA / 2.0, tronco.topo(t) - Movimento.MEIO_CORPO)
 			e.no_chao = true
 		for v: Bot.Plano in _jogo.bot._variantes_chao:
 			var plano := v.copiar()

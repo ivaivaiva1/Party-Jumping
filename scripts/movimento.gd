@@ -9,6 +9,9 @@ const ACELERACAO_NO_GELO := 700.0 ## Na plataforma que escorrega; menor = desliz
 const ACELERACAO_AR := 2200.0
 const GRAVIDADE := 1800.0
 const QUEDA_MAXIMA := 900.0
+## Segurando para baixo enquanto cai.
+const GRAVIDADE_QUEDA_RAPIDA := 3600.0
+const QUEDA_RAPIDA_MAXIMA := 1400.0
 const FORCA_PULO := 720.0
 const FORCA_PULO_NA_AREIA := 540.0 ## Sobe pouco mais da metade do pulo normal.
 const CORTE_PULO := 0.45 ## Soltar o botão cedo deixa o pulo mais baixo.
@@ -150,7 +153,10 @@ static func passo(e: Estado, entrada: Entrada, dt: float) -> void:
 			e.vel.x = move_toward(e.vel.x, e.embalo, aceleracao * dt)
 	if e.no_chao and e.areia: # Trava na hora: sem embalo nem deslizar.
 		e.vel.x = entrada.eixo.x * VELOCIDADE_NA_AREIA
-	e.vel.y = minf(e.vel.y + GRAVIDADE * dt, QUEDA_MAXIMA)
+	if not e.no_chao and e.vel.y >= 0.0 and entrada.eixo.y > 0.0 and e.forca_barril <= 0.0:
+		e.vel.y = minf(e.vel.y + GRAVIDADE_QUEDA_RAPIDA * dt, QUEDA_RAPIDA_MAXIMA)
+	else:
+		e.vel.y = minf(e.vel.y + GRAVIDADE * dt, QUEDA_MAXIMA)
 
 	if e.buffer > 0.0 and (e.coiote > 0.0 or e.pulo_extra):
 		# O pulo no ar, da bolha, não sai do chão: é normal mesmo depois da areia.

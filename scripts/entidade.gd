@@ -43,5 +43,10 @@ func _envelhecer(delta: float) -> void:
 		return
 	modulate.a = minf(1.0, idade / Plataforma.TEMPO_SURGINDO)
 	# O barril pisca durante todo o último suspiro, já fora da vez dele.
-	if restante() < (sobrevida if sobrevida > 0.0 else Plataforma.TEMPO_AVISO):
+	if restante() < (sobrevida if sobrevida > 0.0 else _tempo_de_aviso()):
 		modulate.a = 1.0 if fmod(restante(), 0.2) > 0.1 else 0.4
+
+
+## Quanto antes de sumir ela começa a piscar.
+func _tempo_de_aviso() -> float:
+	return Plataforma.TEMPO_AVISO
