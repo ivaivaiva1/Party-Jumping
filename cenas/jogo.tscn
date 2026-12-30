@@ -1,0 +1,290 @@
+[gd_scene format=3 uid="uid://bufpdb5lyp2ct"]
+
+[ext_resource type="Script" uid="uid://dn5o5itbe0s7j" path="res://scripts/jogo.gd" id="1"]
+[ext_resource type="PackedScene" path="res://cenas/jogador.tscn" id="2"]
+[ext_resource type="Script" uid="uid://bmjprr870qdr1" path="res://scripts/bot.gd" id="3"]
+[ext_resource type="Script" uid="uid://cdrtvwlj708q2" path="res://scripts/cenario.gd" id="4"]
+[ext_resource type="Script" uid="uid://dpybnlqe02s1x" path="res://scripts/mostruario_skins.gd" id="5"]
+[ext_resource type="Script" uid="uid://5nxf0wb0wu5t" path="res://scripts/amostra_skin.gd" id="6"]
+[ext_resource type="Script" uid="uid://cc31fl40uwkko" path="res://scripts/amostra_bolha.gd" id="7_srya6"]
+
+[node name="Jogo" type="Node2D" unique_id=704385618]
+script = ExtResource("1")
+
+[node name="Cenario" type="Node2D" parent="." unique_id=1253134933]
+z_index = -20
+script = ExtResource("4")
+
+[node name="Vagalumes" type="Node2D" parent="Cenario" unique_id=1785299148]
+
+[node name="Placar" type="Label" parent="." unique_id=1031505829]
+z_index = -10
+offset_top = 40.0
+offset_right = 1280.0
+offset_bottom = 340.0
+theme_override_colors/font_color = Color(0.16, 0.16, 0.17, 1)
+theme_override_font_sizes/font_size = 220
+text = "0"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Plataformas" type="Node2D" parent="." unique_id=897879467]
+
+[node name="Objetos" type="Node2D" parent="." unique_id=2050412262]
+
+[node name="Bot" type="Node" parent="." unique_id=1458001705]
+script = ExtResource("3")
+
+[node name="Jogador" parent="." unique_id=52897655 instance=ExtResource("2")]
+position = Vector2(640, 380)
+
+[node name="MostruarioSkins" type="Node2D" parent="." unique_id=120671830]
+position = Vector2(1360, 360)
+script = ExtResource("5")
+
+[node name="2 - Mr_ Mochi" type="AnimatedSprite2D" parent="MostruarioSkins" unique_id=23366167]
+texture_filter = 1
+scale = Vector2(3, 3)
+offset = Vector2(0, -16)
+script = ExtResource("6")
+skin = "2 - Mr. Mochi"
+
+[node name="Bolha" type="Sprite2D" parent="MostruarioSkins/2 - Mr_ Mochi" unique_id=806648810]
+self_modulate = Color(1, 1, 1, 0.7)
+show_behind_parent = true
+texture_filter = 2
+position = Vector2(0, -5.3333335)
+scale = Vector2(0.377, 0.377)
+offset = Vector2(0, -5.825)
+script = ExtResource("7_srya6")
+
+[node name="3 - Armand" type="AnimatedSprite2D" parent="MostruarioSkins" unique_id=187663781]
+texture_filter = 1
+position = Vector2(110, 0)
+scale = Vector2(2.5, 2.5)
+offset = Vector2(0, -16)
+script = ExtResource("6")
+skin = "3 - Armand"
+
+[node name="Bolha" type="Sprite2D" parent="MostruarioSkins/3 - Armand" unique_id=633278787]
+self_modulate = Color(1, 1, 1, 0.7)
+show_behind_parent = true
+texture_filter = 2
+position = Vector2(0, -6.4)
+scale = Vector2(0.638, 0.638)
+offset = Vector2(0, -15.76)
+script = ExtResource("7_srya6")
+
+[node name="4 - Percy" type="AnimatedSprite2D" parent="MostruarioSkins" unique_id=2000830246]
+texture_filter = 1
+position = Vector2(220, 0)
+scale = Vector2(2.5, 2.5)
+offset = Vector2(0, -16)
+script = ExtResource("6")
+skin = "4 - Percy"
+
+[node name="Bolha" type="Sprite2D" parent="MostruarioSkins/4 - Percy" unique_id=798448713]
+self_modulate = Color(1, 1, 1, 0.7)
+show_behind_parent = true
+texture_filter = 2
+position = Vector2(0, -6.4)
+scale = Vector2(0.495, 0.495)
+offset = Vector2(0, -9.345)
+script = ExtResource("7_srya6")
+
+[node name="5 - Vessa" type="AnimatedSprite2D" parent="MostruarioSkins" unique_id=396011739]
+texture_filter = 1
+position = Vector2(330, 0)
+scale = Vector2(3, 3)
+offset = Vector2(0, -16)
+script = ExtResource("6")
+skin = "5 - Vessa"
+
+[node name="Bolha" type="Sprite2D" parent="MostruarioSkins/5 - Vessa" unique_id=108468242]
+self_modulate = Color(1, 1, 1, 0.7)
+show_behind_parent = true
+texture_filter = 2
+position = Vector2(0, -5.3333335)
+scale = Vector2(0.453, 0.453)
+offset = Vector2(0, -11.155)
+script = ExtResource("7_srya6")
+
+[node name="6 - Angie" type="AnimatedSprite2D" parent="MostruarioSkins" unique_id=1018384745]
+texture_filter = 1
+position = Vector2(440, 0)
+scale = Vector2(3, 3)
+offset = Vector2(0, -16)
+script = ExtResource("6")
+skin = "6 - Angie"
+
+[node name="Bolha" type="Sprite2D" parent="MostruarioSkins/6 - Angie" unique_id=1539546548]
+self_modulate = Color(1, 1, 1, 0.7)
+show_behind_parent = true
+texture_filter = 2
+position = Vector2(0, -5.3333335)
+scale = Vector2(0.391, 0.391)
+offset = Vector2(0, -10.19)
+script = ExtResource("7_srya6")
+
+[node name="7 - Barry Cherry" type="AnimatedSprite2D" parent="MostruarioSkins" unique_id=157839493]
+texture_filter = 1
+position = Vector2(550, 0)
+scale = Vector2(3, 3)
+offset = Vector2(0, -16)
+script = ExtResource("6")
+skin = "7 - Barry Cherry"
+
+[node name="Bolha" type="Sprite2D" parent="MostruarioSkins/7 - Barry Cherry" unique_id=1706744357]
+self_modulate = Color(1, 1, 1, 0.7)
+show_behind_parent = true
+texture_filter = 2
+position = Vector2(0, -5.3333335)
+scale = Vector2(0.401, 0.401)
+offset = Vector2(0, -7.925)
+script = ExtResource("7_srya6")
+
+[node name="8 - blankey" type="AnimatedSprite2D" parent="MostruarioSkins" unique_id=1679389238]
+texture_filter = 1
+position = Vector2(660, 0)
+scale = Vector2(2.5, 2.5)
+offset = Vector2(0, -30)
+script = ExtResource("6")
+skin = "8 - blankey"
+
+[node name="Bolha" type="Sprite2D" parent="MostruarioSkins/8 - blankey" unique_id=2066932244]
+self_modulate = Color(1, 1, 1, 0.7)
+show_behind_parent = true
+texture_filter = 2
+position = Vector2(0, -6.4)
+scale = Vector2(0.4, 0.4)
+offset = Vector2(0, -55.13)
+script = ExtResource("7_srya6")
+
+[node name="6 - Rolling Nero" type="AnimatedSprite2D" parent="MostruarioSkins" unique_id=50431451]
+texture_filter = 1
+position = Vector2(770, 0)
+scale = Vector2(2.5, 2.5)
+offset = Vector2(0, -8)
+script = ExtResource("6")
+skin = "6 - Rolling Nero"
+
+[node name="Bolha" type="Sprite2D" parent="MostruarioSkins/6 - Rolling Nero" unique_id=1783033400]
+self_modulate = Color(1, 1, 1, 0.7)
+show_behind_parent = true
+texture_filter = 2
+position = Vector2(0, -6.4)
+scale = Vector2(0.4, 0.4)
+offset = Vector2(0, -13.56)
+script = ExtResource("7_srya6")
+
+[node name="Coco_anim" type="AnimatedSprite2D" parent="MostruarioSkins" unique_id=1551451321]
+texture_filter = 1
+position = Vector2(880, 0)
+scale = Vector2(2.4, 2.4)
+offset = Vector2(0, -10)
+script = ExtResource("6")
+skin = "Coco_anim"
+
+[node name="Bolha" type="Sprite2D" parent="MostruarioSkins/Coco_anim" unique_id=819998663]
+self_modulate = Color(1, 1, 1, 0.7)
+show_behind_parent = true
+texture_filter = 2
+position = Vector2(0, -6.6666665)
+scale = Vector2(0.475, 0.475)
+offset = Vector2(0, -6.09)
+script = ExtResource("7_srya6")
+
+[node name="Interface" type="CanvasLayer" parent="." unique_id=920718080]
+
+[node name="Info" type="Label" parent="Interface" unique_id=878066690]
+offset_left = 20.0
+offset_top = 14.0
+offset_right = 620.0
+offset_bottom = 90.0
+theme_override_colors/font_color = Color(0.75, 0.75, 0.75, 1)
+theme_override_font_sizes/font_size = 20
+
+[node name="Ajuda" type="Label" parent="Interface" unique_id=1867720466]
+offset_left = 660.0
+offset_top = 14.0
+offset_right = 1260.0
+offset_bottom = 90.0
+theme_override_colors/font_color = Color(0.5, 0.5, 0.5, 1)
+theme_override_font_sizes/font_size = 16
+text = "Tab: trocar entre você e os bots   R: reiniciar   Esc: menu"
+horizontal_alignment = 2
+
+[node name="Progresso" type="ColorRect" parent="Interface" unique_id=899794787]
+offset_bottom = 6.0
+color = Color(1, 0.36, 0.26, 1)
+
+[node name="Aviso" type="Label" parent="Interface" unique_id=1424688740]
+modulate = Color(1, 1, 1, 0)
+offset_top = 40.0
+offset_right = 1280.0
+offset_bottom = 100.0
+theme_override_colors/font_color = Color(1, 0.36, 0.26, 1)
+theme_override_font_sizes/font_size = 40
+horizontal_alignment = 1
+
+[node name="Menu" type="ColorRect" parent="Interface" unique_id=1892730554]
+offset_right = 1280.0
+offset_bottom = 720.0
+color = Color(0, 0, 0, 1)
+
+[node name="Titulo" type="Label" parent="Interface/Menu" unique_id=706368600]
+layout_mode = 0
+offset_top = 110.0
+offset_right = 1280.0
+offset_bottom = 250.0
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_font_sizes/font_size = 96
+text = "JUMPER"
+horizontal_alignment = 1
+
+[node name="Mundo" type="Label" parent="Interface/Menu" unique_id=623720552]
+layout_mode = 0
+offset_top = 240.0
+offset_right = 1280.0
+offset_bottom = 290.0
+theme_override_colors/font_color = Color(1, 0.36, 0.26, 1)
+theme_override_font_sizes/font_size = 28
+text = "Pule para não cair"
+horizontal_alignment = 1
+
+[node name="Jogar" type="Button" parent="Interface/Menu" unique_id=1742599103]
+layout_mode = 0
+offset_left = 480.0
+offset_top = 340.0
+offset_right = 800.0
+offset_bottom = 400.0
+theme_override_font_sizes/font_size = 26
+text = "Jogar"
+
+[node name="Assistir" type="Button" parent="Interface/Menu" unique_id=1986169181]
+layout_mode = 0
+offset_left = 480.0
+offset_top = 416.0
+offset_right = 800.0
+offset_bottom = 476.0
+theme_override_font_sizes/font_size = 26
+text = "Assistir aos 4 bots"
+
+[node name="MundoInicial" type="Button" parent="Interface/Menu" unique_id=1531826325]
+layout_mode = 0
+offset_left = 480.0
+offset_top = 492.0
+offset_right = 800.0
+offset_bottom = 536.0
+theme_override_font_sizes/font_size = 18
+
+[node name="Teclas" type="Label" parent="Interface/Menu" unique_id=319728812]
+layout_mode = 0
+offset_top = 570.0
+offset_right = 1280.0
+offset_bottom = 670.0
+theme_override_colors/font_color = Color(0.65, 0.65, 0.65, 1)
+theme_override_font_sizes/font_size = 20
+text = "A/D ou setas: andar      Espaço ou Z: pular      Shift ou X: dash
+Segure uma direção (inclusive para cima ou baixo) para mirar o dash"
+horizontal_alignment = 1
