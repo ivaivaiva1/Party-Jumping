@@ -19,12 +19,13 @@ const FLOCOS_LIGADOS := false ## Desligados a pedido; o código fica.
 const CANTOS_DO_TRAMPOLIM: Array[float] = [70.0, 1210.0]
 const AREA_BOLHA := Rect2(160, 400, 960, 180) ## Baixa o bastante para ter o que subir.
 ## Tipos de plataforma que entram no sorteio como um evento.
-const PLATAFORMAS_ESPECIAIS: Array[String] = ["areia", "gelo_fino", "escorrega"]
+const PLATAFORMAS_ESPECIAIS: Array[String] = ["areia", "gelo_fino", "escorrega", "cai", "nuvem"]
 const ARQUIVO_RECORDE := "user://recorde.cfg"
 ## Modo de teste de objeto (tecla T): todo objeto especial é o escolhido, um
 ## sim, um não com a plataforma de destino, e o mundo não acaba. "" = desligado.
-const OBJETOS_DE_TESTE: Array[String] = ["", "cipo", "barril", "cachoeira", "areia", "aranha", "gelo_fino", "escorrega", "trampolim", "bolha", "anel"]
-const NOMES_DE_TESTE := {"cipo": "cipó", "barril": "barril", "cachoeira": "cachoeira", "areia": "areia movediça", "aranha": "aranha", "gelo_fino": "gelo fino", "escorrega": "gelo que escorrega", "floco": "flocos de neve", "trampolim": "trampolim", "bolha": "bolha que sobe", "anel": "anel de dash"}
+const OBJETOS_DE_TESTE: Array[String] = ["", "cipo", "barril", "cachoeira", "areia", "aranha", "gelo_fino", "escorrega", "trampolim", "bolha", "anel", "cai", "nuvem", "anda", "bloco", "portal", "buraco", "cometa", "planeta"]
+const NOMES_DE_TESTE := {"cipo": "cipó", "barril": "barril", "cachoeira": "cachoeira", "areia": "areia movediça", "aranha": "aranha", "gelo_fino": "plataforma que quebra", "escorrega": "líquido que escorrega", "floco": "flocos de neve", "trampolim": "trampolim", "bolha": "bolha que sobe", "anel": "anel de dash", "cai": "plataforma que cai", "nuvem": "nuvem que lança", "anda": "plataforma que anda", "bloco": "bloco atravessável", "portal": "portal na borda", "buraco": "buraco negro", "cometa": "cometa", "planeta": "planetinha"}
+const ANDA_DO_CANTO := 100.0 ## Quão longe da beirada a que anda pode nascer.
 const CENTRO := Vector2(640, 400)
 const AREA := Rect2(110, 270, 1060, 360) ## Onde o centro das plataformas pode ficar.
 
@@ -73,6 +74,20 @@ const MOMENTO_FINAL := Vector2(0.1, 0.3)
 const DEGRAU := 70.0
 const ALTURA_BAIXA := 470.0
 const CHANCE_DE_OUTRA_ARANHA := 0.7
+## O bloco das estrelas é a travessia entre a plataforma atual e a próxima: longe
+## ou alto demais para o pulo, só se chega atravessando no dash.
+const BLOCO_SOMA_MINIMA := 560.0 ## Largura + altura.
+const BLOCO_LADO_MINIMO := 180.0
+const BLOCO_LONGE := Vector2(540, 800) ## De lado: distância até a próxima.
+const BLOCO_ALTO := Vector2(280, 380) ## Para cima: quanto a próxima fica acima.
+const BLOCO_TOPO_DA_TELA := 200.0 ## A próxima pode ficar um pouco acima da área normal.
+const BLOCO_LONGE_DOS_PLAYERS := 30.0
+const BLOCO_REACAO := 0.5 ## Para olhar o caminho antes de ir.
+## O portal é comprido e fica quase todo para fora da tela.
+const PORTAL_COMPRIMENTO := 215.0
+const PORTAL_FUNDO := 64.0
+const PORTAL_VISIVEL := 17.0
+const BLOCO_ESPACO := 70.0 ## Entre um bloco e as plataformas que vêm depois.
 ## Os eventos que podem vir logo depois de um cipó ou de uma cachoeira: os que
 ## cabem no lugar onde a plataforma nasceria, já conferido como alcançável.
 const SEGUEM_OUTRO_EVENTO: Array[String] = ["barril", "aranha"]
@@ -128,6 +143,10 @@ var objeto_teste := ""
 var _flocos := Node2D.new()
 var _ate_o_floco := 0.0
 var _aviso_teste := Label.new()
+var _segurada: Plataforma = null ## Do outro lado da parede de estrelas, ainda sem a seguinte.
+var _falta_para_nascer := -1.0 ## Da seguinte a ela; negativo é sem travessia ainda.
+var _ritmo_segurada := 0.0
+var _veio_buraco := false ## Para não virem dois seguidos.
 var _previsor := Bot.new() ## Só simula pulos para o sorteio; não é de ninguém.
 var _pulos_ao_cipo: Array[Bot.Plano] = []
 var recorde := 0
@@ -155,6 +174,7 @@ var _sorteio := RandomNumberGenerator.new() ## Só das plataformas: ninguém mai
 
 
 func _ready() -> void:
+	_previsor.plataformas = plataformas # _simular olha as plataformas, por causa dos blocos.
 	_sorteio.seed = randi()
 	_mostrar_teclas()
 	add_child(_previsor)
@@ -289,6 +309,9 @@ func _physics_process(delta: float) -> void:
 	$Interface/Progresso.size.x = 1280.0 * minf(1.0, tempo_mundo / DURACAO_MUNDO)
 	_atualizar_textos()
 	_chao_da_bolha()
+	_cuidar_do_buraco()
+	_alvo_da_movel()
+	_esperar_a_travessia(delta)
 	# Quem dita o ritmo é o relógio: sumiu uma, já aparece outra.
 	if not is_instance_valid(_atual) or _atual.saindo or _vez(_atual) <= 0.0:
 		_avancar()
@@ -353,6 +376,7 @@ func _preparar_jogador(i: int) -> void:
 	j.objetos = _objetos
 	j.cerebro = cerebro
 	j.pousou.connect(_ao_pousar.bind(j))
+	j.atravessou.connect(_contar_da_travessia)
 	cerebro.jogador = j
 	cerebro.plataformas = plataformas
 	cerebro.objetos = _objetos
@@ -446,6 +470,8 @@ func _nova_partida() -> void:
 	mundos_completos = 0
 	_tempo_total = 0.0
 	_respiro = 0.0
+	_segurada = null
+	_veio_buraco = false
 	mundo = _mundo_do_teste() if objeto_teste != "" else mundo_inicial
 	_atual = _adicionar(CENTRO, VIDA_INICIAL, true)
 	_atual.folga = VIDA_INICIAL
@@ -575,8 +601,14 @@ func _morrer(j: Jogador) -> void:
 ## a atual e nasce uma nova próxima, tenha o jogador pisado nela ou não.
 func _avancar() -> void:
 	_atual = _proxima
+	if _atual == _segurada:
+		return # A seguinte só conta o tempo de nascer depois da travessia.
+	if _atual is Plataforma and _atual.alvo_pendente:
+		return # O alvo da que anda só nasce depois que ela sai.
 	if _atual is BolhaElevador and not is_instance_valid(_atual.plataforma):
 		return # O chão depois da bolha só nasce com ela quase lá em cima.
+	if _atual is BuracoNegro and not is_instance_valid(_atual.plataforma):
+		return # Ele espera todos entrarem.
 	if _atual is Cachoeira and not is_instance_valid(_atual.plataforma):
 		return # Quem está nela tem que se segurar nos troncos até quase o fim.
 	if _atual.ultima:
@@ -588,6 +620,14 @@ func _avancar() -> void:
 func _ao_pousar(p: Node2D, j: Jogador) -> void:
 	if p is Plataforma and p.gelo_fino and not p.rachado:
 		_rachar(p)
+	if p is Plataforma and p.cai and not p.caindo:
+		_derrubar(p)
+	if p is Plataforma and p.nuvem and p.fase == 0:
+		_disparar_nuvem(p)
+	if p is Plataforma and p.lado_da_andada != 0.0 and not p.ja_andou:
+		_fazer_andar(p)
+	if p == _segurada: # Chegou nela sem passar pela parede.
+		_contar_da_travessia()
 	if p.ordem <= j.pisada:
 		return
 	if modo != "aventura": # Lá os pontos vêm do tempo vivo.
@@ -606,17 +646,160 @@ func _rachar(p: Plataforma) -> void:
 		_avancar()
 
 
+## A que cai começa a descer no primeiro toque. Como no gelo fino, se ela ainda
+## era a próxima, a seguinte nasce agora.
+func _derrubar(p: Plataforma) -> void:
+	p.derrubar()
+	# Ela só dura até sair da tela: a seguinte conta a partir daí.
+	var a := Plataforma.QUEDA_ACELERACAO
+	var v := Plataforma.QUEDA_VELOCIDADE_INICIAL
+	var ate_sumir := (-v + sqrt(v * v + 2.0 * a * maxf(0.0, 760.0 - p.position.y))) / a
+	p.durar(minf(p.restante(), ate_sumir))
+	var da_vez := p == _atual or p == _proxima
+	if p == _proxima and _respiro <= 0.0:
+		p.folga = minf(p.restante(), Plataforma.TEMPO_PARA_SAIR)
+		_avancar()
+	if da_vez:
+		_acertar_o_relogio(p, _valor("ritmo").y)
+
+
+## A nuvem começa no primeiro pisão e só dura até lançar. A seguinte ainda não
+## existe: nasce no lançamento (_lancar_da_nuvem).
+func _disparar_nuvem(p: Plataforma) -> void:
+	p.disparar()
+	p.durar(Plataforma.NUVEM_ATE_LANCAR + 0.1)
+	if p == _proxima:
+		_atual = p # O relógio já conta por ela.
+
+
+## Um pisão encurtou a vida de "p": a seguinte, se já nasceu, passa a contar a
+## partir dela. Sem isso o tempo que sobrava se acumulava de uma em outra.
+func _acertar_o_relogio(p: Plataforma, depois: float, exato := false) -> void:
+	for q: Plataforma in plataformas.get_children():
+		# A do centro, que encerra o mundo, tem que durar o respiro inteiro.
+		if q.ordem == p.ordem + 1 and not q.ultima and not q.is_queued_for_deletion():
+			q.durar(p.restante() + depois if exato else minf(q.restante(), p.restante() + depois))
+
+
+## A que anda nasce perto de um canto da tela e vai para o meio. O alvo fica
+## longe, onde o arremesso dela leva: o lugar já é escolhido aqui, e o caminho (curto ou longo, que dá a força) sai da distância até ele.
+## Ele só nasce depois que ela sai (_alvo_da_movel). Falso se não coube.
+func _criar_movel() -> bool:
+	var origem := _atual.position
+	var limite := maxf(_esforco_maximo(), 0.95) # Ir até o canto pode pedir o dash.
+	for tentativa in 400:
+		var lado := 1.0 if _sorteio.randf() < 0.5 else -1.0 # Para onde ela anda.
+		var canto := AREA.position.x if lado > 0.0 else AREA.end.x
+		var pos := Vector2(canto + lado * _sorteio.randf_range(0.0, ANDA_DO_CANTO), _sortear(AREA).y)
+		if absf(pos.x - origem.x) >= Plataforma.LARGURA + 30.0 and _livre(pos) \
+				and Alcance.esforco(origem, pos) <= limite \
+				and Alcance.esforco(Alcance.saida_atrasada(origem, pos, _folga_atual()), pos) <= 1.0:
+			for k in 30:
+				var caminho := _sorteio.randf_range(Plataforma.ANDA_DISTANCIA.x, Plataforma.ANDA_DISTANCIA.y)
+				var fim := pos + Vector2(lado * caminho, 0)
+				var altura := _sorteio.randf_range(maxf(AREA.position.y, pos.y - 100.0), minf(AREA.end.y, pos.y + 200.0))
+				var voo := Plataforma.forca_da_andada(caminho) * Plataforma.tempo_de_arremesso(altura - pos.y)
+				var alvo := Vector2(pos.x + lado * (caminho * Plataforma.ANDA_ARREMESSO_EM + voo), altura)
+				# Quem perdeu o arremesso pula dela com a mesma força (jogador.gd).
+				if voo < Plataforma.ANDA_VAO_MINIMO or alvo.x < AREA.position.x or alvo.x > AREA.end.x \
+						or not _livre(alvo) or _encosta(alvo, pos):
+					continue
+				var tempos := _tempos(Alcance.tempo_de_salto(_saida_atrasada(pos), pos), Alcance.esforco(origem, pos))
+				var movel: Plataforma = _encadear(_adicionar(pos, 1.0), tempos.x, tempos.y)
+				movel.virar_movel(lado, caminho)
+				movel.pintar(_dados().plataforma, _dados().topo, _dados().get("circo", false))
+				movel.alvo_pendente = true
+				movel.lugar_do_alvo = alvo
+				_proxima = movel
+				return true
+	return false
+
+
+## No primeiro pisão, começa a contagem para ela sair.
+func _fazer_andar(p: Plataforma) -> void:
+	p.andar()
+	p.durar(p.falta_parar() + 0.3)
+
+
+## O alvo nasce pouco depois de ela sair, e o relógio passa a contar por ela. Se
+## ninguém pisar, ela sai sozinha antes de sumir, para o caminho não acabar.
+func _alvo_da_movel() -> void:
+	for p: Plataforma in plataformas.get_children():
+		if not p.alvo_pendente or p.is_queued_for_deletion():
+			continue
+		if p.nuvem:
+			# Ninguém pisou e ela vai sumir: lança sozinha, para o caminho não acabar.
+			if p.fase == 0 and p == _atual and p.restante() < 0.2:
+				_disparar_nuvem(p)
+			continue
+		if not p.ja_andou and p == _atual and p.restante() < 0.6:
+			_fazer_andar(p)
+		if not p.hora_do_alvo() or _respiro > 0.0:
+			continue
+		p.alvo_pendente = false
+		_atual = p
+		var fim := p.position
+		fim.x = p._origem.x + p.lado_da_andada * p.distancia_da_andada
+		var salto := Plataforma.tempo_de_arremesso(p.lugar_do_alvo.y - p.position.y)
+		var tempos := _tempos(p.falta_parar() + salto, 1.0) # Longe: a folga maior.
+		p.folga = p.restante()
+		_proxima = _encadear(_adicionar(p.lugar_do_alvo, 1.0), tempos.x, tempos.y)
+		_proxima.alvo_da_que_anda = true
+
+
+## A que anda, quase no fim do caminho, faz pular quem está em cima.
+func _arremessar(p: Plataforma) -> void:
+	for j in em_campo:
+		if j.ativo and j.apoio == p:
+			j.ser_arremessado(p)
+
+
+## Voa quem está em cima. Quem não estava perdeu: ela some logo depois.
+func _lancar_da_nuvem(p: Plataforma) -> void:
+	for j in em_campo:
+		if j.ativo and j.apoio == p:
+			j.ser_lancado(p)
+	if p.alvo_pendente: # Só agora nasce a seguinte, lá no alto.
+		p.alvo_pendente = false
+		_atual = p
+		if _respiro <= 0.0:
+			_criar_proxima()
+
+
+## Um lugar alto, onde o voo da nuvem leva: bem acima do que um pulo alcança,
+## quando há tela para isso.
+func _posicao_da_nuvem() -> Vector2:
+	var origem := _atual.position
+	var sobra := origem.y - AREA.position.y
+	for tentativa in 400:
+		var pos := _sortear(AREA)
+		var subida := origem.y - pos.y
+		var vao := absf(pos.x - origem.x)
+		if subida >= minf(170.0, sobra - 20.0) and subida <= 260.0 \
+				and vao >= Plataforma.LARGURA + 30.0 and vao <= 340.0 and _livre(pos):
+			return pos
+	var para_o_meio := 1.0 if origem.x < CENTRO.x else -1.0
+	return Vector2(origem.x + para_o_meio * 240.0, clampf(origem.y - 180.0, AREA.position.y, AREA.end.y))
+
+
+## Quanto leva do pisão na nuvem até pousar em "pos".
+func _tempo_pela_nuvem(de: Plataforma, pos: Vector2) -> float:
+	var v := Plataforma.NUVEM_IMPULSO
+	var subida := de.position.y - pos.y - (Plataforma.NUVEM_SOBE - Plataforma.NUVEM_DESCE)
+	return Plataforma.NUVEM_ATE_LANCAR + (v + sqrt(maxf(0.0, v * v - 2.0 * Movimento.GRAVIDADE * subida))) / Movimento.GRAVIDADE
+
+
 func _mundo_do_teste() -> int:
 	for i in Mundos.LISTA.size():
 		var dados: Dictionary = Mundos.LISTA[i]
-		if dados.objetos.has(objeto_teste) or (objeto_teste == "areia" and dados.has("areia")) or (objeto_teste == "floco" and dados.get("gelo", false)):
+		if dados.objetos.has(objeto_teste) or (objeto_teste == "areia" and dados.has("areia")) or (objeto_teste in ["cai", "nuvem", "anda", "bloco", "portal", "buraco", "cometa", "planeta"] and dados.has(objeto_teste)) or (objeto_teste == "floco" and dados.get("circo", false)):
 			return i
 	return 0
 
 
 ## No mundo de gelo caem flocos entre a plataforma atual e a próxima.
 func _nevar(delta: float) -> void:
-	if not FLOCOS_LIGADOS or not _dados().get("gelo", false) or _respiro > 0.0:
+	if not FLOCOS_LIGADOS or not _dados().get("circo", false) or _respiro > 0.0:
 		return
 	_ate_o_floco -= delta
 	if _ate_o_floco <= 0.0:
@@ -699,9 +882,24 @@ func _entrar_no_mundo() -> void:
 	_limpar_flocos()
 	$Cenario.mostrar(_dados())
 	$Placar.add_theme_color_override("font_color", _dados().placar)
-	_atual.pintar(_dados().plataforma, _dados().topo)
-	_atual.no_gelo = _dados().get("gelo", false)
+	_contornar_textos(_dados().get("claro", false))
+	_atual.no_ceu = _dados().get("estrelas", false)
+	_atual.pintar(_dados().plataforma, _dados().topo, _dados().get("circo", false))
+	_atual.no_gelo = _dados().get("circo", false)
 	_mostrar_aviso(_dados().nome, maxf(1.2, _respiro - 0.5))
+
+
+## Nos mundos de fundo claro os textos ganham contorno escuro, para dar para ler.
+func _contornar_textos(sim: bool) -> void:
+	for texto: Label in $Interface.find_children("*", "Label", true, false):
+		if _menu.is_ancestor_of(texto):
+			continue
+		if sim:
+			texto.add_theme_color_override("font_outline_color", Color(0.12, 0.09, 0.25))
+			texto.add_theme_constant_override("outline_size", 6)
+		else:
+			texto.remove_theme_color_override("font_outline_color")
+			texto.remove_theme_constant_override("outline_size")
 
 
 func _mostrar_mundo_inicial() -> void:
@@ -714,21 +912,36 @@ func _adicionar(pos: Vector2, vida: float, ja_solida := false) -> Plataforma:
 	var nova: Plataforma = CENA_PLATAFORMA.instantiate()
 	nova.configurar(pos, vida, ja_solida)
 	plataformas.add_child(nova)
-	nova.no_gelo = _dados().get("gelo", false)
-	nova.pintar(_dados().plataforma, _dados().topo)
+	nova.lancou.connect(_lancar_da_nuvem.bind(nova))
+	nova.arremessou.connect(_arremessar.bind(nova))
+	nova.no_gelo = _dados().get("circo", false)
+	nova.no_ceu = _dados().get("estrelas", false)
+	nova.pintar(_dados().plataforma, _dados().topo, _dados().get("circo", false))
 	return nova
 
 
 func _criar_proxima() -> void:
+	# Nasceu o que vem depois: o bloco já fez o papel dele e some na hora.
+	for p: Plataforma in plataformas.get_children():
+		if p.bloco and not p.is_queued_for_deletion():
+			p.saindo = true
+			p.queue_free()
 	Alcance.da_areia = false
 	Alcance.do_gelo = false
 	if _atual is Entidade:
 		_criar_destino(_atual)
 		return
 	# Saindo da areia o pulo é baixo, e as contas de alcance precisam saber.
+	# Depois do planeta podem vir as mecânicas também; a plataforma comum dele
+	# pode estar em qualquer lugar.
+	if _criar_buraco() or _criar_planeta() or _criar_portal() or _criar_travessia() or _criar_depois_do_planeta():
+		return
 	Alcance.da_areia = (_atual as Plataforma).areia
 	Alcance.do_gelo = (_atual as Plataforma).escorrega()
-	var objeto := "" if _mundo_no_fim() else _sortear_objeto()
+	var origem := _origem_atual()
+	var objeto := ""
+	if not _mundo_no_fim():
+		objeto = _sortear_queda() if _dados().has("cai") else _sortear_objeto()
 	if objeto_teste == "areia" and Alcance.da_areia:
 		objeto = "" # No teste, uma sim e uma não, como os outros eventos.
 	var criou := _criar_evento(objeto)
@@ -750,17 +963,28 @@ func _criar_proxima() -> void:
 		return
 	if objeto in PLATAFORMAS_ESPECIAIS and objeto not in _apresentados: # Montadas abaixo.
 		_apresentados.append(objeto)
-	var pos := _escolher_posicao(_atual.position)
+	if objeto == "anda":
+		if _criar_movel():
+			_ultimo_evento = objeto
+			return
+		objeto = "" # Não coube: vem uma comum.
+	# Da nuvem se sai voando: a seguinte fica lá no alto.
+	var da_nuvem := (_atual as Plataforma).nuvem and not _mundo_no_fim()
+	var pos := _posicao_da_nuvem() if da_nuvem else _escolher_posicao(origem)
 	var ultima := _mundo_no_fim() and pos == CENTRO
 	Alcance.queda_rapida = Dificuldade.aproveita_queda(_dificuldade())
 	var aperto := 1.0
 	if not ultima and _dificuldade() > Dificuldade.QUEDA_GRANDE_A_PARTIR_DE \
 			and Alcance.altura_da_queda(_atual.position, pos) >= Alcance.QUEDA_GRANDE:
 		aperto = Dificuldade.FOLGA_NA_QUEDA_GRANDE
-	var tempos := _tempos(Alcance.tempo_de_salto(_saida_atrasada(pos), pos), Alcance.esforco(_atual.position, pos), ultima, aperto)
+	var tempos := _tempos(Alcance.tempo_de_salto(_saida_atrasada(pos), pos), Alcance.esforco(origem, pos), ultima, aperto)
+	if da_nuvem:
+		# Ela já lançou: falta só o voo.
+		tempos = _tempos(_tempo_pela_nuvem(_atual, pos) - Plataforma.NUVEM_ATE_LANCAR, 0.5)
 	if ultima:
 		tempos += Vector2(RESPIRO, RESPIRO)
-	var com_dash := Vector2.ZERO if ultima else _tempos_com_dash(pos)
+	# Saindo da que cai já é apertado: não exige também o dash.
+	var com_dash := Vector2.ZERO if ultima or da_nuvem or (_atual as Plataforma).cai else _tempos_com_dash(pos)
 	Alcance.queda_rapida = Vector2.ZERO
 	var exige := com_dash != Vector2.ZERO and _sorteio.randf() < Dificuldade.chance_dash(_dificuldade())
 	if exige:
@@ -768,18 +992,75 @@ func _criar_proxima() -> void:
 	_proxima = _encadear(_adicionar(pos, 1.0), tempos.x, tempos.y)
 	_proxima.exige_dash = exige
 	_proxima.ultima = ultima
+	if da_nuvem and not ultima:
+		# A nuvem (já sumida) conta o tempo do voo: a outra só nasce depois.
+		var voo := _tempo_pela_nuvem(_atual, pos) - Plataforma.NUVEM_ATE_LANCAR
+		(_atual as Plataforma).durar(voo)
+		_proxima.durar(voo + 0.8)
 	if objeto in PLATAFORMAS_ESPECIAIS and not ultima: # Entra no sorteio como uma entidade.
 		match objeto:
 			"areia": _proxima.virar_areia()
 			"gelo_fino": _proxima.gelo_fino = true
 			"escorrega": _proxima.escorregadia = true
-		_proxima.pintar(_dados().plataforma, _dados().topo)
+			"cai": _proxima.virar_queda()
+			"nuvem":
+				_proxima.virar_nuvem()
+				_proxima.alvo_pendente = true
+		_proxima.pintar(_dados().plataforma, _dados().topo, _dados().get("circo", false))
 		_ultimo_evento = objeto
 	elif not ultima:
 		_talvez_areia()
 	if ultima: # Já com a cara do mundo que vem.
 		var seguinte := Mundos.LISTA[(mundo + 1) % Mundos.LISTA.size()]
-		_proxima.pintar(seguinte.plataforma, seguinte.topo)
+		_proxima.no_ceu = seguinte.get("estrelas", false)
+		_proxima.pintar(seguinte.plataforma, seguinte.topo, seguinte.get("circo", false))
+
+
+## As plataformas da praia. Depois de uma que cai é grande a chance de vir
+## outra. Fora isso, um evento só volta depois de outro ter saído: plataformas
+## comuns no meio não contam. No teste de um deles, só ele, e sempre que puder.
+func _sortear_queda() -> String:
+	var atual := _atual as Plataforma
+	var chance_cai: float = _dados().cai
+	var chance_nuvem: float = 0.0 if atual.nuvem else _dados().nuvem
+	var chance_anda: float = 0.0 if atual.nuvem or atual.alvo_da_que_anda else _dados().anda
+	if atual.cai:
+		chance_cai = _dados().cai_repete
+		chance_nuvem = 0.0
+		chance_anda = 0.0
+	else: # Depois de uma comum, o último evento que saiu não repete.
+		if not _pode_repetir("cai"):
+			chance_cai = 0.0
+		if not _pode_repetir("nuvem"):
+			chance_nuvem = 0.0
+		if not _pode_repetir("anda"):
+			chance_anda = 0.0
+	if objeto_teste == "cai":
+		chance_cai = _dados().cai_repete if atual.cai else 1.0
+		chance_nuvem = 0.0
+		chance_anda = 0.0
+	elif objeto_teste == "nuvem":
+		chance_cai = 0.0
+		chance_nuvem = 0.0 if atual.nuvem else 1.0
+		chance_anda = 0.0
+	elif objeto_teste == "anda":
+		chance_cai = 0.0
+		chance_nuvem = 0.0
+		chance_anda = 1.0
+	var sorte := _sorteio.randf()
+	if sorte < chance_cai:
+		return "cai"
+	if sorte < chance_cai + chance_nuvem:
+		return "nuvem"
+	return "anda" if sorte < chance_cai + chance_nuvem + chance_anda else ""
+
+
+## De onde se calcula o salto seguinte. Na que cai, um pouco mais baixo do que
+## ela está, porque quem sai dela já desceu um pouco.
+func _origem_atual() -> Vector2:
+	if _atual is Plataforma and _atual.cai:
+		return _atual.position + Vector2(0, Plataforma.QUEDA_PREVISTA)
+	return _atual.position
 
 
 ## Monta o evento com este nome. Falso se não há o que montar ou se não coube.
@@ -867,7 +1148,253 @@ func _criar_depois(nome: String, e: Entidade) -> bool:
 func _talvez_areia() -> void:
 	if objeto_teste == "" and _sorteio.randf() < _dados().get("areia", 0.0):
 		(_proxima as Plataforma).virar_areia()
-		_proxima.pintar(_dados().plataforma, _dados().topo)
+		_proxima.pintar(_dados().plataforma, _dados().topo, _dados().get("circo", false))
+
+
+## Nos mundos com "bloco", às vezes a próxima nasce do outro lado de um. Os dois
+## surgem juntos. Falso se não é a vez ou se não coube.
+func _criar_travessia() -> bool:
+	if not _dados().has("bloco") or _mundo_no_fim() \
+			or (objeto_teste != "bloco" and (objeto_teste != "" or _sorteio.randf() >= _dados().bloco)):
+		return false
+	var origem := _atual.position
+	var quer_dash := _sorteio.randf() < _chance_dash_na_saida()
+	# O sentido é escolhido uma vez, para as de cima não perderem para as de lado.
+	var de_cima := _sorteio.randf() < 0.5 and origem.y - BLOCO_ALTO.x >= BLOCO_TOPO_DA_TELA
+	for tentativa in 90:
+		var para_cima := de_cima and tentativa < 60
+		# Se não couber pedindo dash, vem a normal no mesmo sentido.
+		var pede_dash := quer_dash and (tentativa < 30 if para_cima else tentativa < 80)
+		var plano := _travessia_para_cima(origem, pede_dash) if para_cima else _travessia_de_lado(origem, pede_dash)
+		if plano.is_empty():
+			continue
+		var pos: Vector2 = plano[0]
+		var area: Rect2 = plano[1]
+		if not _cabe_bloco(pos, area):
+			continue
+		var destino := _adicionar(pos, 100.0)
+		destino.travessia = "cima" if para_cima else "lado"
+		destino.exige_dash = pede_dash
+		var bloco := _adicionar(Vector2(area.get_center().x, area.position.y + Plataforma.ALTURA / 2.0), 100.0)
+		bloco.virar_bloco(area.size)
+		bloco.pintar(_dados().plataforma, _dados().topo)
+		var leva := _tempo_da_travessia(destino)
+		if leva < 0.0: # Ninguém conseguiria: tenta outro.
+			for p: Plataforma in [destino, bloco]:
+				plataformas.remove_child(p)
+				p.queue_free()
+			continue
+		var tempos := _tempos(leva + BLOCO_REACAO, 1.0)
+		_proxima = _encadear(destino, tempos.x, tempos.y)
+		_segurar(destino, tempos.x)
+		bloco.ordem = _atual.ordem # Não é um passo do caminho.
+		bloco.durar(_vez(_atual) + leva + BLOCO_REACAO)
+		return true
+	return false
+
+
+## [onde fica a próxima, área do bloco], ou vazio. O bloco fica no meio do vão.
+func _travessia_de_lado(origem: Vector2, pede_dash: bool) -> Array:
+	var lado := 1.0 if _sorteio.randf() < 0.5 else -1.0
+	var sobra := AREA.end.x - origem.x if lado > 0.0 else origem.x - AREA.position.x
+	if sobra < BLOCO_LONGE.x:
+		lado = -lado
+		sobra = AREA.size.x - sobra
+	var minimo := 720.0 if pede_dash else BLOCO_LONGE.x
+	if sobra < minimo:
+		return []
+	var longe := _sorteio.randf_range(minimo, maxf(minimo, minf(880.0 if pede_dash else BLOCO_LONGE.y, sobra)))
+	var desce := _sorteio.randf_range(-40.0, 20.0) if pede_dash else _sorteio.randf_range(0.0, 90.0)
+	var pos := Vector2(origem.x + lado * longe, clampf(origem.y + desce, AREA.position.y, AREA.end.y))
+	var antes := _sorteio.randf_range(50.0, 90.0) # Vãos entre as plataformas e o bloco.
+	var depois := _sorteio.randf_range(210.0, 280.0) if pede_dash else _sorteio.randf_range(40.0, 90.0)
+	var largura := longe - Plataforma.LARGURA - antes - depois
+	var altura := _sorteio.randf_range(maxf(BLOCO_LADO_MINIMO, BLOCO_SOMA_MINIMA - largura), 340.0)
+	var topo := origem.y - Plataforma.ALTURA / 2.0 - _sorteio.randf_range(120.0, 200.0)
+	var perto := origem.x + lado * (Plataforma.LARGURA / 2.0 + antes)
+	return [pos, Rect2(minf(perto, perto + lado * largura), topo, largura, altura)]
+
+
+## A próxima fica no alto, ao lado do bloco e um pouco abaixo do topo dele: entra
+## por baixo, sai por cima e cai nela, já que na saída não há dash nem pulo.
+func _travessia_para_cima(origem: Vector2, pede_dash: bool) -> Array:
+	var subida := _sorteio.randf_range(BLOCO_ALTO.x, minf(BLOCO_ALTO.y + (40.0 if pede_dash else 0.0), origem.y - BLOCO_TOPO_DA_TELA))
+	var lado := 1.0 if _sorteio.randf() < 0.5 else -1.0
+	var alto := origem.y - subida
+	# Pedindo dash, a chegada fica acima do topo do bloco: só com ele se alcança.
+	var topo := alto + _sorteio.randf_range(50.0, 90.0) if pede_dash else alto - _sorteio.randf_range(60.0, 140.0)
+	var altura := origem.y - _sorteio.randf_range(70.0, 100.0) - topo
+	if altura < (130.0 if pede_dash else BLOCO_LADO_MINIMO):
+		return []
+	var largura := _sorteio.randf_range(maxf(BLOCO_LADO_MINIMO, BLOCO_SOMA_MINIMA - altura), maxf(340.0, BLOCO_SOMA_MINIMA - altura))
+	var meio := origem.x + lado * _sorteio.randf_range(-30.0, 40.0)
+	var pos := Vector2(meio + lado * (largura / 2.0 + Plataforma.LARGURA / 2.0 + _sorteio.randf_range(24.0, 60.0)), alto)
+	return [pos, Rect2(meio - largura / 2.0, topo, largura, altura)]
+
+
+## A chance de a chegada pedir um dash na saída é metade da do barril que pede
+## dash: 25% no começo do mundo, 50% a partir da dificuldade 60.
+func _chance_dash_na_saida() -> float:
+	return Dificuldade.chance_dash_barril(_dificuldade()) * 0.5
+
+
+## Nem o bloco nem a próxima encostam no que já está na tela, e o bloco nunca
+## nasce em cima de um player.
+func _cabe_bloco(pos: Vector2, area: Rect2) -> bool:
+	if area.position.x < 40.0 or area.end.x > Movimento.LARGURA_TELA - 40.0 or area.end.y > 700.0 \
+			or pos.x < AREA.position.x or pos.x > AREA.end.x:
+		return false
+	var meia := Vector2(Plataforma.LARGURA, Plataforma.ALTURA) / 2.0
+	var destino := Rect2(pos - meia, meia * 2.0)
+	if area.grow(20.0).intersects(destino):
+		return false
+	for p: Plataforma in plataformas.get_children():
+		if p.saindo or p.is_queued_for_deletion():
+			continue
+		if area.grow(40.0).intersects(p.area()) or _encosta(pos, p.position) or (p.bloco and p.area().grow(70.0).intersects(destino)):
+			return false
+	return _sem_player(area)
+
+
+## Nem onde a pessoa está, nem onde vai estar quando o bloco ficar sólido.
+func _sem_player(area: Rect2) -> bool:
+	var corpo := Vector2(Movimento.MEIO_CORPO, Movimento.MEIO_CORPO) + Vector2(BLOCO_LONGE_DOS_PLAYERS, BLOCO_LONGE_DOS_PLAYERS)
+	for j in em_campo:
+		if not j.ativo:
+			continue
+		for onde: Vector2 in [j.position, j.position + j.velocity * Plataforma.TEMPO_SURGINDO]:
+			if area.intersects(Rect2(onde - corpo, corpo * 2.0)):
+				return false
+	return true
+
+
+## Dois bloquinhos, um em cada ponta da tela, e a próxima ao lado da saída. O
+## dash para dentro de um sai pelo outro. Os três surgem juntos.
+func _criar_portal() -> bool:
+	if not _dados().has("portal") or _mundo_no_fim() \
+			or (objeto_teste != "portal" and (objeto_teste != "" or _sorteio.randf() >= _dados().portal)):
+		return false
+	var origem := _atual.position
+	var rumos: Array[Vector2] = [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]
+	var quer_dash := _sorteio.randf() < _chance_dash_na_saida()
+	for tentativa in 120:
+		var pede_dash := quer_dash and tentativa < 80
+		var rumo: Vector2 = rumos[_sorteio.randi() % rumos.size()]
+		var plano := _plano_do_portal(origem, rumo, pede_dash)
+		if plano.is_empty():
+			continue
+		var entrada: Rect2 = plano[1]
+		var saida := entrada
+		if rumo.x != 0.0:
+			saida.position.x = PORTAL_VISIVEL - PORTAL_FUNDO if rumo.x > 0.0 else Movimento.LARGURA_TELA - PORTAL_VISIVEL
+		else:
+			saida.position.y = PORTAL_VISIVEL - PORTAL_FUNDO if rumo.y > 0.0 else Movimento.ALTURA_TELA - PORTAL_VISIVEL
+		var pos: Vector2 = plano[0]
+		if not _cabe_portal(pos, entrada, saida):
+			continue
+		var destino := _adicionar(pos, 100.0)
+		destino.travessia = "portal"
+		destino.exige_dash = pede_dash
+		destino.portal_entrada = entrada.get_center()
+		destino.portal_rumo = rumo
+		var novos: Array[Plataforma] = [destino]
+		for area: Rect2 in [entrada, saida]:
+			var bloco := _adicionar(Vector2(area.get_center().x, area.position.y + Plataforma.ALTURA / 2.0), 100.0)
+			bloco.virar_bloco(area.size)
+			bloco.pintar(_dados().plataforma, _dados().topo)
+			novos.append(bloco)
+		var leva := _tempo_da_travessia(destino)
+		if leva < 0.0:
+			for p in novos:
+				plataformas.remove_child(p)
+				p.queue_free()
+			continue
+		var tempos := _tempos(leva + BLOCO_REACAO, 1.0)
+		_proxima = _encadear(destino, tempos.x, tempos.y)
+		_segurar(destino, tempos.x)
+		for i in [1, 2]:
+			novos[i].ordem = _atual.ordem
+			novos[i].durar(_vez(_atual) + leva + BLOCO_REACAO)
+		return true
+	return false
+
+
+## [onde fica a próxima, área do bloco de entrada] para um dash em "rumo", ou
+## vazio se dali não dá para entrar.
+func _plano_do_portal(origem: Vector2, rumo: Vector2, pede_dash: bool) -> Array:
+	var centro_x := 0.0
+	var pos := Vector2.ZERO
+	if rumo.x != 0.0:
+		# Entra por uma lateral e sai pela outra, seguindo de lado e caindo.
+		var borda := Movimento.LARGURA_TELA if rumo.x > 0.0 else 0.0
+		if absf(borda - origem.x) > 420.0:
+			return []
+		var y := origem.y - _sorteio.randf_range(50.0, 120.0)
+		var entrada := Rect2(borda - PORTAL_VISIVEL if rumo.x > 0.0 else PORTAL_VISIVEL - PORTAL_FUNDO,
+			y - PORTAL_COMPRIMENTO / 2.0, PORTAL_FUNDO, PORTAL_COMPRIMENTO)
+		var do_outro_lado := Movimento.LARGURA_TELA - borda
+		pos = Vector2(do_outro_lado + rumo.x * _sorteio.randf_range(120.0, 220.0), y + _sorteio.randf_range(70.0, 150.0))
+		if pede_dash: # Mais longe e mais alto do que a queda leva.
+			pos = Vector2(do_outro_lado + rumo.x * _sorteio.randf_range(300.0, 390.0), y + _sorteio.randf_range(-10.0, 50.0))
+		return [pos, entrada] if pos.y <= AREA.end.y and pos.y >= AREA.position.y else []
+	var para := 1.0 if _sorteio.randf() < 0.5 else -1.0
+	if rumo.y > 0.0:
+		# Entra por baixo e cai de cima.
+		centro_x = origem.x + para * _sorteio.randf_range(130.0, 280.0)
+		pos = Vector2(centro_x + para * _sorteio.randf_range(0.0, 150.0), _sorteio.randf_range(AREA.position.y, 450.0))
+		if pede_dash:
+			pos = Vector2(centro_x + para * _sorteio.randf_range(300.0, 400.0), _sorteio.randf_range(AREA.position.y, 360.0))
+		if Alcance.esforco(origem, pos) <= 1.0 or centro_x < 300.0 or centro_x > 980.0:
+			return [] # Daria para ir sem o portal.
+		return [pos, Rect2(centro_x - PORTAL_COMPRIMENTO / 2.0, Movimento.ALTURA_TELA - PORTAL_VISIVEL, PORTAL_COMPRIMENTO, PORTAL_FUNDO)]
+	# Entra por cima e sai de baixo para cima.
+	if origem.y > 360.0:
+		return []
+	centro_x = origem.x + para * _sorteio.randf_range(100.0, 220.0)
+	pos = Vector2(centro_x + para * _sorteio.randf_range(130.0, 210.0), _sorteio.randf_range(590.0, 630.0))
+	if pede_dash: # Acima de onde o embalo leva.
+		pos.y = _sorteio.randf_range(470.0, 510.0)
+	if centro_x < 300.0 or centro_x > 980.0:
+		return []
+	return [pos, Rect2(centro_x - PORTAL_COMPRIMENTO / 2.0, PORTAL_VISIVEL - PORTAL_FUNDO, PORTAL_COMPRIMENTO, PORTAL_FUNDO)]
+
+
+func _cabe_portal(pos: Vector2, entrada: Rect2, saida: Rect2) -> bool:
+	if pos.x < AREA.position.x or pos.x > AREA.end.x:
+		return false
+	var meia := Vector2(Plataforma.LARGURA, Plataforma.ALTURA) / 2.0
+	var destino := Rect2(pos - meia, meia * 2.0)
+	for area: Rect2 in [entrada, saida]:
+		if area.grow(30.0).intersects(destino) or not _sem_player(area):
+			return false
+		for p: Plataforma in plataformas.get_children():
+			if not p.saindo and not p.is_queued_for_deletion() and area.grow(30.0).intersects(p.area()):
+				return false
+	for p: Plataforma in plataformas.get_children():
+		if not p.saindo and not p.is_queued_for_deletion() \
+				and (_encosta(pos, p.position) or (p.bloco and p.area().grow(70.0).intersects(destino))):
+			return false
+	return true
+
+
+## Quanto leva da atual até "destino" pulando e atravessando, pelas mesmas contas
+## dos bots. -1 se não há jeito.
+func _tempo_da_travessia(destino: Plataforma) -> float:
+	var parado := Movimento.Estado.new()
+	parado.pos = Vector2(_atual.position.x, (_atual as Plataforma).topo() - Movimento.MEIO_CORPO)
+	parado.no_chao = true
+	_previsor.plataformas = plataformas
+	for variante: Bot.Plano in _previsor._variantes_chao:
+		# No portal o dash sai na hora certa sozinho: só varia o jeito de sair.
+		if (variante.tempo_dash >= 0.0) == (destino.travessia == "portal") \
+				or (destino.travessia != "portal" and variante.saida == Bot.Saida.CAIR_DA_BORDA):
+			continue
+		var plano := variante.copiar()
+		plano.alvo = destino
+		var sobra := _previsor._simular(parado, plano, _atual)
+		if sobra >= 0.0:
+			return destino.restante() - sobra
+	return -1.0
 
 
 ## x = ritmo: quanto a nova dura a mais que a atual. y = folga: quanto resta dela
@@ -895,12 +1422,70 @@ func _tempos_com_dash(pos: Vector2) -> Vector2:
 	return Vector2(ritmo, ritmo - rapido)
 
 
+## A plataforma do outro lado de um bloco ou portal fica "segurada": a seguinte
+## não nasce quando a de origem some, e sim um tempo depois de o primeiro
+## jogador entrar na parede de estrelas. "ritmo" é o quanto ela dura depois disso.
+func _segurar(destino: Plataforma, ritmo: float) -> void:
+	_segurada = destino
+	_ritmo_segurada = ritmo
+	if _sortear_cometa(destino):
+		_ritmo_segurada = ritmo * (1.0 - _perda_do_cometa())
+	_falta_para_nascer = -1.0
+
+
+## O tempo de nascer é o ritmo das outras plataformas, na dificuldade de agora.
+func _contar_da_travessia() -> void:
+	if not is_instance_valid(_segurada) or _falta_para_nascer >= 0.0:
+		return
+	var faixa: Vector2 = _valor("ritmo")
+	_falta_para_nascer = lerpf(faixa.x, faixa.y, 0.5)
+	_segurada.durar(_falta_para_nascer + _ritmo_segurada)
+
+
+func _esperar_a_travessia(delta: float) -> void:
+	if _respiro > 0.0 or not is_instance_valid(_segurada):
+		return
+	if _falta_para_nascer < 0.0:
+		# Ninguém passou e ela está acabando: conta assim mesmo, para o jogo não parar.
+		if _atual == _segurada and _vez(_segurada) <= 0.2:
+			_contar_da_travessia()
+		return
+	_falta_para_nascer -= delta
+	if _falta_para_nascer > 0.0:
+		return
+	var destino := _segurada
+	_segurada = null
+	if _proxima == destino:
+		_avancar()
+
+
+## Nos mundos com "cometa", marca a plataforma e solta o cometa atrás dela.
+func _sortear_cometa(p: Plataforma) -> bool:
+	if not _dados().has("cometa") or p.bloco or _mundo_no_fim() \
+			or (objeto_teste != "cometa" and (objeto_teste != "" or _sorteio.randf() >= _dados().cometa)):
+		return false
+	p.cometa = true
+	var c := Cometa.new()
+	c.alvo = p
+	add_child(c)
+	return true
+
+
+## Quanto do tempo o cometa tira: metade na dificuldade mínima (20), 30% na
+## máxima (80). Quanto mais difícil o jogo, mais leve ele é.
+func _perda_do_cometa() -> float:
+	return lerpf(0.5, 0.3, clampf(inverse_lerp(20.0, 80.0, _dificuldade()), 0.0, 1.0))
+
+
 ## O tempo de vida da nova sai do que ainda resta da atual. Não depende da que
 ## virá depois, nem do jogador.
 func _encadear(passo: Node2D, ritmo: float, folga: float) -> Node2D:
 	var tempo := _vez(_atual) + ritmo
 	# O barril fica mais, mas a vez dele acaba na hora normal: por um momento
 	# podem ficar três coisas na tela.
+	if passo is Plataforma and _sortear_cometa(passo): # O planetinha também leva.
+		# Perde parte do tempo dela, mas nunca antes de dar para chegar.
+		tempo = _vez(_atual) + maxf(ritmo * (1.0 - _perda_do_cometa()), ritmo - folga + 0.15)
 	passo.sobrevida = tempo * SOBREVIDA_BARRIL if passo is Barril else 0.0
 	passo.durar(tempo + passo.sobrevida)
 	passo.folga = folga
@@ -927,13 +1512,15 @@ func _colocar_entidade(e: Entidade, chegando: float, esforco: float, uso: float,
 ## De onde sai o salto de quem chegou à atual no último instante. É o que
 ## garante que a próxima está ao alcance de todos. Não olha para o jogador.
 func _saida_atrasada(para: Vector2) -> Vector2:
-	return Alcance.saida_atrasada(_atual.position, para, _folga_atual())
+	return Alcance.saida_atrasada(_origem_atual(), para, _folga_atual())
 
 
 ## No gelo fino, quem pisa no fim tem só o tempo de ele quebrar.
 func _folga_atual() -> float:
 	if _atual is Plataforma and _atual.gelo_fino:
 		return minf(_atual.folga, Plataforma.TEMPO_GELO_QUEBRAR)
+	if _atual is Plataforma and _atual.cai:
+		return minf(_atual.folga, Plataforma.TEMPO_PARA_SAIR)
 	return _atual.folga
 
 
@@ -1082,7 +1669,7 @@ func _momento_final() -> float:
 
 
 func _usar_objetos(j: Jogador) -> void:
-	if j.no_barril() or j.no_cipo() or j.na_bolha():
+	if j.no_barril() or j.no_cipo() or j.na_bolha() or j.no_buraco() or j.no_planeta():
 		return
 	for o in _objetos.get_children():
 		if o.saindo:
@@ -1092,9 +1679,10 @@ func _usar_objetos(j: Jogador) -> void:
 		if o is Barril and j.sem_barril <= 0.0 and j.position.distance_to(o.position) < Barril.RAIO:
 			j.entrar_no_barril(o)
 			return
-		if o is Aranha and not o.morta and j not in o.pisaram and o.pisada_por(j.position, j.estado.vel):
+		if o is Aranha and not o.morta and o.pisada_por(j.position, j.estado.vel):
 			j.quicar(o)
-			o.pisaram.append(j)
+			if j not in o.pisaram:
+				o.pisaram.append(j)
 			# Só morre quando todos os que ainda jogam já pisaram.
 			if em_campo.all(func(outro: Jogador) -> bool: return not outro.ativo or outro in o.pisaram):
 				_matar_aranha(o)
@@ -1104,6 +1692,9 @@ func _usar_objetos(j: Jogador) -> void:
 			o.pisaram.append(j)
 			if em_campo.all(func(outro: Jogador) -> bool: return not outro.ativo or outro in o.pisaram):
 				o.gastar()
+			return
+		if o is BuracoNegro and o.fase == BuracoNegro.Fase.ENGOLINDO and not o.chegando() and j.position.distance_to(o.position) < BuracoNegro.RAIO:
+			j.entrar_no_buraco(o)
 			return
 		if o is BolhaElevador and j.position.distance_to(o.position) < BolhaElevador.RAIO:
 			_entrar_na_bolha(o, j)
@@ -1267,19 +1858,157 @@ func _criar_bolha() -> bool:
 		if absf(lugar.x - origem.x) < 150.0 or not _livre(lugar) or Alcance.esforco_barril(origem, lugar) > limite \
 				or Alcance.esforco_barril(_saida_atrasada(lugar), lugar) > 1.0:
 			continue
-		var pos := Vector2(lugar.x + (1.0 if _sorteio.randf() < 0.5 else -1.0) * _sorteio.randf_range(170.0, 360.0),
-			_sorteio.randf_range(380.0, AREA.end.y))
-		var queda := sqrt(2.0 * (pos.y - Plataforma.ALTURA / 2.0 - Movimento.MEIO_CORPO - BolhaElevador.ALTO) / Movimento.GRAVIDADE)
-		if pos.x < AREA.position.x or pos.x > AREA.end.x or absf(pos.x - lugar.x) > Movimento.VELOCIDADE * queda:
-			continue
 		var b := BolhaElevador.new()
+		# Sobe uma distância sorteada, e mais rápido quanto mais difícil.
+		b.alto = _sorteio.randf_range(BolhaElevador.ALTO, lugar.y - BolhaElevador.SUBIDA_MINIMA)
+		b.velocidade = lerpf(BolhaElevador.SUBIDA, BolhaElevador.SUBIDA_NO_TETO,
+			clampf(inverse_lerp(20.0, 80.0, _dificuldade()), 0.0, 1.0))
+		# A chegada fica abaixo de onde ela estoura, ao alcance da queda.
+		var pos := Vector2(0.0, _sorteio.randf_range(maxf(380.0, b.alto + 100.0), AREA.end.y))
+		var queda := sqrt(2.0 * (pos.y - Plataforma.ALTURA / 2.0 - Movimento.MEIO_CORPO - b.alto) / Movimento.GRAVIDADE)
+		var longe := Movimento.VELOCIDADE * queda
+		pos.x = lugar.x + (1.0 if _sorteio.randf() < 0.5 else -1.0) \
+			* _sorteio.randf_range(minf(170.0, longe * 0.5), minf(360.0, longe * 0.9))
+		if pos.x < AREA.position.x or pos.x > AREA.end.x:
+			b.free()
+			continue
 		b.position = lugar
 		b.z_index = 6
 		b.destino = pos
 		_colocar_entidade(b, Alcance.tempo_de_salto(_saida_atrasada(lugar), lugar, Alcance.LARGURA_OBJETO),
-			Alcance.esforco_barril(origem, lugar), BolhaElevador.tempo_de_subida(lugar.y), queda, 0.5)
+			Alcance.esforco_barril(origem, lugar), b.tempo_de_subida(lugar.y), queda, 0.5)
 		return true
 	return false
+
+
+## O buraco negro toma o lugar da próxima plataforma e não tem hora para sumir.
+func _criar_buraco() -> bool:
+	var veio := _veio_buraco
+	_veio_buraco = false
+	if veio or not _dados().has("buraco") or _mundo_no_fim() \
+			or (objeto_teste != "buraco" and (objeto_teste != "" or _sorteio.randf() >= _dados().buraco)):
+		return false
+	var origem := _atual.position
+	var limite := minf(_esforco_maximo(), 0.9)
+	for tentativa in 400:
+		var lugar := _sortear(AREA_BOLHA)
+		if absf(lugar.x - origem.x) < 150.0 or not _livre(lugar) or Alcance.esforco_barril(origem, lugar) > limite \
+				or Alcance.esforco_barril(_saida_atrasada(lugar), lugar) > 1.0:
+			continue
+		var b := BuracoNegro.new()
+		b.position = lugar
+		b.z_index = 6
+		_colocar_entidade(b, Alcance.tempo_de_salto(_saida_atrasada(lugar), lugar, Alcance.LARGURA_OBJETO),
+			Alcance.esforco_barril(origem, lugar), 0.0, 0.0, 0.5)
+		b.durar(1.0e6)
+		b.nascer_com_batida(_espera_do_buraco())
+		_veio_buraco = true
+		return true
+	return false
+
+
+## Todos os vivos entraram: some, espera, reaparece em um lugar sorteado, solta
+## todo mundo e a plataforma seguinte nasce embaixo.
+func _cuidar_do_buraco() -> void:
+	if _respiro > 0.0:
+		return
+	for b in _objetos.get_children():
+		if not b is BuracoNegro or b.saindo:
+			continue
+		if b.fase == BuracoNegro.Fase.ENGOLINDO:
+			var vivos := em_campo.filter(func(j: Jogador) -> bool: return j.ativo)
+			if not vivos.is_empty() and vivos.all(func(j: Jogador) -> bool: return j in b.dentro):
+				b.fase = BuracoNegro.Fase.SUMIDO
+				# O lugar sai já no sumiço: é onde a batida avisa que ele volta.
+				b.saida = Vector2(_sorteio.randf_range(200.0, 1080.0), _sorteio.randf_range(130.0, 330.0))
+				b.avisar(_espera_do_buraco())
+		elif b.fase == BuracoNegro.Fase.SUMIDO and b.espera <= 0.0:
+			_soltar_do_buraco(b)
+		elif b.fase == BuracoNegro.Fase.SOLTANDO and not b.fechado \
+				and not b.dentro.any(func(j: Jogador) -> bool: return j.ativo and j.no_buraco()):
+			_fechar_o_buraco(b)
+
+
+## O planetinha toma o lugar da próxima plataforma, ao alcance como uma delas.
+func _criar_planeta() -> bool:
+	if not _dados().has("planeta") or _mundo_no_fim() or (_atual as Plataforma).planeta \
+			or (objeto_teste != "planeta" and (objeto_teste != "" or _sorteio.randf() >= _dados().planeta)):
+		return false
+	var origem := _atual.position
+	for tentativa in 60:
+		var pos := _escolher_posicao(origem)
+		var centro := pos + Vector2(0, Planeta.RAIO - Plataforma.ALTURA / 2.0)
+		if pos == CENTRO or centro.y + Planeta.RAIO > 690.0 or absf(pos.x - origem.x) < 200.0 \
+				or em_campo.any(func(j: Jogador) -> bool: return j.ativo and j.position.distance_to(centro) < Planeta.CAMPO + 30.0) \
+				or plataformas.get_children().any(func(p: Plataforma) -> bool: return not p.saindo and p.position.distance_to(centro) < Planeta.CAMPO + 60.0):
+			continue
+		var tempos := _tempos(Alcance.tempo_de_salto(_saida_atrasada(pos), pos), Alcance.esforco(origem, pos))
+		var normal := _vez(_atual) # Quando a seguinte nasceria.
+		var planeta: Plataforma = _adicionar(pos, 1.0)
+		_proxima = _encadear(planeta, tempos.x + 0.6, tempos.y + 0.6)
+		planeta.virar_planeta()
+		# Mini descanso: depois do planeta, a seguinte leva o dobro para nascer.
+		_segurada = planeta
+		_falta_para_nascer = normal * 2.0
+		_ritmo_segurada = (tempos.x + 0.6) * (1.0 - _perda_do_cometa() if planeta.cometa else 1.0)
+		planeta.durar(_falta_para_nascer + _ritmo_segurada)
+		return true
+	return false
+
+
+## Do planeta se pula de qualquer ponto: a próxima pode estar em qualquer lugar
+## de onde a conta mostre que dá para chegar, e dura o bastante para isso.
+func _criar_depois_do_planeta() -> bool:
+	var atual := _atual as Plataforma
+	if not atual.planeta or _mundo_no_fim():
+		return false
+	var centro := atual.centro_do_planeta()
+	for tentativa in 80:
+		var pos := Vector2(_sorteio.randf_range(AREA.position.x, AREA.end.x), _sorteio.randf_range(150.0, AREA.end.y))
+		if pos.distance_to(centro) < Planeta.CAMPO + 80.0 or not _livre(pos):
+			continue
+		var rota := Planeta.rota_para(centro, pos, Plataforma.LARGURA)
+		if rota == null:
+			continue
+		# Dar a volta até o ponto do pulo (no máximo meia) e voar.
+		var tempos := _tempos(PI / Planeta.GIRO + rota.tempo, 0.7)
+		_proxima = _encadear(_adicionar(pos, 1.0), tempos.x, tempos.y)
+		return true
+	return false
+
+
+## Quanto mais difícil, mais rápido ele aparece.
+func _espera_do_buraco() -> float:
+	return lerpf(BuracoNegro.ESPERA_NO_COMECO, BuracoNegro.ESPERA_NO_TETO,
+		clampf(inverse_lerp(20.0, 80.0, _dificuldade()), 0.0, 1.0))
+
+
+func _soltar_do_buraco(b: BuracoNegro) -> void:
+	var pos := Vector2.ZERO
+	for tentativa in 100:
+		pos = Vector2(clampf(b.saida.x + _sorteio.randf_range(-220.0, 220.0), AREA.position.x, AREA.end.x),
+			clampf(b.saida.y + _sorteio.randf_range(200.0, 320.0), AREA.position.y, AREA.end.y))
+		if _livre(pos):
+			break
+	b.position = b.saida
+	b.fase = BuracoNegro.Fase.SOLTANDO
+	# Fica aberto até o último sair: cada um aponta e aperta pulo, sem pressa.
+	_atual = b
+	_proxima = _adicionar(pos, 1.0)
+	_proxima.ordem = b.ordem + 1
+	_proxima.durar(1.0e6)
+	b.plataforma = _proxima
+
+
+## Saiu o último: ele some e o relógio da plataforma começa.
+func _fechar_o_buraco(b: BuracoNegro) -> void:
+	b.fechado = true
+	b.durar(BuracoNegro.ABERTO_NA_SAIDA)
+	var destino := b.plataforma as Plataforma
+	var queda := sqrt(2.0 * maxf(0.0, destino.position.y - b.position.y) / Movimento.GRAVIDADE) + 0.4
+	var tempos := _tempos(maxf(0.0, queda - BuracoNegro.ABERTO_NA_SAIDA), 0.5)
+	_encadear(destino, tempos.x, tempos.y)
+	destino.ordem = b.ordem + 1
 
 
 ## Simula o salto que passa pelo anel (pular, dash para o lado) e põe o chão
@@ -1578,7 +2307,14 @@ func _escolher_posicao(origem: Vector2) -> Vector2:
 ## Longe de tudo o que ainda está na tela: nada nasce encostado em outra coisa.
 func _livre(pos: Vector2) -> bool:
 	for p: Plataforma in plataformas.get_children():
-		if not p.saindo and not p.is_queued_for_deletion() and _encosta(pos, p.position):
+		if p.saindo or p.is_queued_for_deletion():
+			continue
+		if _encosta(pos, p.position):
+			return false
+		if p.planeta and pos.distance_to(p.centro_do_planeta()) < Planeta.CAMPO:
+			return false
+		var meia := Vector2(Plataforma.LARGURA, Plataforma.ALTURA) / 2.0
+		if p.bloco and p.area().grow(BLOCO_ESPACO).intersects(Rect2(pos - meia, meia * 2.0)):
 			return false
 	for o in _objetos.get_children():
 		if o is Aranha and not o.saindo and not o.morta and _encosta(pos, o.lugar):

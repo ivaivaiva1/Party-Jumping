@@ -4,19 +4,23 @@ extends Entidade
 ## subir, e no alto da tela ela estoura e solta todos.
 
 const RAIO := 42.0
-const SUBIDA := 220.0 ## Pixels por segundo.
-const ALTO := 80.0 ## Onde estoura.
+const SUBIDA := 220.0 ## Pixels por segundo na dificuldade mínima (20)...
+const SUBIDA_NO_TETO := 440.0 ## ...e na máxima (80).
+const ALTO := 80.0 ## O mais alto que ela vai: o topo da tela.
+const SUBIDA_MINIMA := 50.0 ## O menor caminho que ela sobe, em pixels.
 ## Quanto da subida já passou quando o chão seguinte nasce (0 = embaixo, 1 = no alto).
 const NASCE_O_CHAO := 0.7
 
 var subindo := false
+var velocidade := SUBIDA
+var alto := ALTO ## Onde esta estoura, sorteado ao nascer.
 var _de_onde := 0.0 ## Altura em que começou a subir.
 var dentro: Array[Node] = []
 
 
 ## Quanto leva para estourar, saindo desta altura.
-static func tempo_de_subida(y: float) -> float:
-	return maxf(0.0, y - ALTO) / SUBIDA
+func tempo_de_subida(y: float) -> float:
+	return maxf(0.0, y - alto) / velocidade
 
 
 func receber(j: Node) -> void:
@@ -31,12 +35,12 @@ func receber(j: Node) -> void:
 func progresso() -> float:
 	if not subindo:
 		return 0.0
-	return clampf(inverse_lerp(_de_onde, ALTO, position.y), 0.0, 1.0)
+	return clampf(inverse_lerp(_de_onde, alto, position.y), 0.0, 1.0)
 
 
 func _physics_process(delta: float) -> void:
 	if subindo and not saindo:
-		position.y = maxf(ALTO, position.y - SUBIDA * delta)
+		position.y = maxf(alto, position.y - velocidade * delta)
 	_envelhecer(delta)
 	queue_redraw()
 

@@ -32,6 +32,8 @@ class Plano:
 	var recuou := false ## Só para TOMAR_IMPULSO.
 	var tempo_ar := 0.0
 	var usou_dash := false
+	var atravessou := false ## Passou por dentro de um bloco.
+	var dash_na_saida := false ## Já deu o dash de depois do bloco.
 	var sobra := 0.0
 
 	func copiar() -> Plano:
@@ -44,6 +46,8 @@ class Plano:
 		c.recuou = recuou
 		c.tempo_ar = tempo_ar
 		c.usou_dash = usou_dash
+		c.atravessou = atravessou
+		c.dash_na_saida = dash_na_saida
 		c.sobra = sobra
 		return c
 
@@ -63,6 +67,9 @@ var _voo_anel: Anel = null ## Indo pelo anel: repete o salto para o qual ele foi
 var _recuou := false
 var _tempo_anel := -1.0 ## Desde o pulo; negativo = ainda correndo na plataforma.
 var _plano: Plano = null
+var _rota: Planeta.Rota = null ## Saindo de um planeta até uma plataforma.
+var _rota_para: Plataforma = null
+var _tempo_rota := -1.0 ## Desde o pulo; negativo = ainda andando no planeta.
 var _espera := 0.0
 var _estava_no_chao := false
 var _sem_alcance := false ## Procurou e não achou como chegar: anda até o mais perto.
@@ -81,6 +88,8 @@ var _variantes_cipo: Array[Plano] = _variantes_chao.filter(func(p: Plano) -> boo
 
 func reiniciar() -> void:
 	_voo_anel = null
+	_rota = null
+	_rota_para = null
 	travado = false
 	objeto_usado = null
 	_plano = null
@@ -95,6 +104,7 @@ func reiniciar() -> void:
 ## Esquece o plano atual, por exemplo depois de sair de um barril.
 func replanejar() -> void:
 	travado = false
+	_rota = null
 	_plano = null
 	_melhor = null
 	_fila.clear()
@@ -112,14 +122,95 @@ func travar(dash: Vector2) -> void:
 
 ## "apoio" é a Plataforma ou o Tronco em que ele está em pé.
 func decidir(e: Movimento.Estado, apoio: Node2D, dt: float) -> Movimento.Entrada:
+	if apoio is Plataforma and apoio.planeta:
+		return _no_planeta(e, apoio, dt)
+	if _rota:
+		if _tempo_rota < 0.0 or e.no_chao:
+			_rota_para = null
+		if _tempo_rota >= 0.0 and not e.no_chao and is_instance_valid(_rota_para) and not _rota_para.saindo:
+			var segue := Planeta.comando(e, _rota_para.position, _rota, _tempo_rota)
+			_tempo_rota += dt
+			return segue
+		_rota = null
+	return _decidir(e, apoio, dt)
+
+
+## No planeta: se a próxima é uma plataforma, vai até o ponto da rota e pula.
+## Para o resto, sobe até o topo e pensa como se estivesse numa plataforma.
+func _no_planeta(e: Movimento.Estado, planeta: Plataforma, dt: float) -> Movimento.Entrada:
+	var centro := planeta.centro_do_planeta()
+	var onde := (e.pos - centro).angle()
+	var alvo: Plataforma = null
+	for p: Plataforma in plataformas.get_children():
+		if not p.saindo and not p.is_queued_for_deletion() and p.ordem == planeta.ordem + 1 and not p.bloco and p.travessia == "":
+			alvo = p
+	var parado := Movimento.Entrada.new()
+	parado.segurando_pulo = true
+	if alvo and _rota_para != alvo:
+		_rota = Planeta.rota_para(centro, alvo.position, alvo.largura)
+		_rota_para = alvo
+		_tempo_rota = -1.0
+		_espera = randf_range(REACAO_MIN, REACAO_MAX)
+	var quer := _rota.angulo if alvo and _rota else -PI / 2.0
+	var falta := wrapf(quer - onde, -PI, PI)
+	if absf(falta) > 0.045 or e.pos.distance_to(centro) > Planeta.RAIO + Movimento.MEIO_CORPO + 1.0:
+		parado.eixo.x = clampf(falta / (Planeta.GIRO * dt), -1.0, 1.0)
+		return parado
+	if alvo and _rota:
+		_espera -= dt
+		if _espera > 0.0 or alvo.falta_surgir() > 0.0:
+			return parado
+		_tempo_rota = 0.0
+		_plano = null
+		parado.pular = true
+		parado.eixo.x = signf(alvo.position.x - e.pos.x)
+		return parado
+	var topo := e.copiar()
+	topo.pos = Vector2(planeta.position.x, planeta.topo() - Movimento.MEIO_CORPO)
+	topo.no_chao = true
+	var c := _decidir(topo, planeta, dt)
+	if not c.pular and not c.dash:
+		c.eixo = Vector2.ZERO
+	return c
+
+
+func _decidir(e: Movimento.Estado, apoio: Node2D, dt: float) -> Movimento.Entrada:
 	if travado and not e.no_chao:
 		var solto := Movimento.Entrada.new()
+		solto.segurando_pulo = true
 		if e.forca_barril <= 0.0 and _dash_do_barril != Vector2.ZERO:
 			solto.dash = true
 			solto.eixo = _dash_do_barril
 			_dash_do_barril = Vector2.ZERO
 		return solto
 	travado = false
+	# Perdeu o arremesso da que anda: pula dela mesmo, que leva a mesma força.
+	if apoio is Plataforma and apoio.arremessada and not apoio.andando and not apoio.alvo_pendente and e.no_chao:
+		travar(Vector2.ZERO)
+		var salta := Movimento.Entrada.new()
+		salta.pular = true
+		salta.segurando_pulo = true
+		return salta
+	# Na nuvem não faz nada além de ir para o meio: ela é que joga para o alto.
+	if apoio is Plataforma and apoio.nuvem and not apoio.gasta:
+		_plano = null
+		var fica := Movimento.Entrada.new()
+		fica.segurando_pulo = true
+		var falta: float = apoio.position.x + desvio * 0.5 - e.pos.x
+		if absf(falta) > 6.0 + e.vel.x * e.vel.x / (2.0 * Movimento.ACELERACAO_CHAO):
+			fica.eixo.x = signf(falta)
+		return fica
+	# Na que anda ele espera ela sair e parar.
+	if apoio is Plataforma and (apoio.andando or apoio.alvo_pendente):
+		_plano = null
+		_estava_no_chao = true
+		_espera = REACAO_MIN
+		var parado_nela := Movimento.Entrada.new()
+		parado_nela.segurando_pulo = true
+		var resta: float = apoio.position.x - e.pos.x
+		if absf(resta) > 12.0:
+			parado_nela.eixo.x = signf(resta)
+		return parado_nela
 	var pelo_anel := _ir_pelo_anel(e, apoio, dt)
 	if pelo_anel:
 		return pelo_anel
@@ -128,6 +219,8 @@ func decidir(e: Movimento.Estado, apoio: Node2D, dt: float) -> Movimento.Entrada
 		_melhor = null
 		_fila.clear()
 		_espera = REACAO_NO_TRONCO if apoio is Tronco else randf_range(REACAO_MIN, REACAO_MAX)
+		if apoio is Plataforma and apoio.cai:
+			_espera = REACAO_MIN # Está caindo: não dá para pensar muito.
 		_sem_alcance = false
 	elif _estava_no_chao and not e.no_chao:
 		_fila.clear()
@@ -238,6 +331,27 @@ func decidir_no_barril(barril: Barril, tempo: float) -> bool:
 	return minf(tempo, barril.plataforma.idade) >= _espera
 
 
+## Dentro do buraco negro: vê a plataforma, aponta e sai.
+func decidir_no_buraco(b: BuracoNegro, dt: float) -> Movimento.Entrada:
+	var c := Movimento.Entrada.new()
+	var alvo := b.plataforma as Plataforma
+	if not is_instance_valid(alvo) or alvo.falta_surgir() > 0.0:
+		_espera = randf_range(REACAO_MIN, REACAO_MAX)
+		return c
+	if _rota_para != alvo:
+		_rota = Planeta.rota_do_buraco(b.position, alvo.position, alvo.largura)
+		_rota_para = alvo
+	c.eixo = _rota.saida if _rota else (alvo.position - b.position).normalized()
+	_espera -= dt
+	if _espera > 0.0:
+		return c
+	c.pular = true
+	_plano = null
+	_tempo_rota = 0.0
+	_estava_no_chao = false
+	return c
+
+
 ## Pendurado no cipó: espera o ponto do balanço em que o pulo dá certo.
 func decidir_no_cipo(e: Movimento.Estado, tempo: float, dt: float) -> Movimento.Entrada:
 	_plano = null
@@ -298,6 +412,8 @@ func _candidatas(apoio: Node2D) -> Array[Node2D]:
 			continue
 		if p.ordem == de_onde + 1:
 			seguinte = p
+		elif p is Plataforma and (p.gasta or p.bloco):
+			continue
 		elif not em_pe and (p is Plataforma or (p.ordem >= pisada and p != objeto_usado and not p is Anel)):
 			_juntar(lista, p)
 	if seguinte is Anel:
@@ -325,15 +441,15 @@ func _candidatas(apoio: Node2D) -> Array[Node2D]:
 func _mais_perto(de: Vector2) -> Vector2:
 	var lista: Array[Node2D] = []
 	for p: Node2D in plataformas.get_children() + objetos.get_children():
-		if p == _ultimo_chao or p == objeto_usado or p is Anel or p.saindo or p.is_queued_for_deletion():
+		if p == _ultimo_chao or p == objeto_usado or p is Anel or (p is Plataforma and (p.gasta or p.bloco)) or p.saindo or p.is_queued_for_deletion():
 			continue
-		if p is Plataforma or p is Cipo or p is Barril or p is Aranha or p is Trampolim or p is BolhaElevador or p is Cachoeira:
+		if p is Plataforma or p is Cipo or p is Barril or p is Aranha or p is Trampolim or p is BolhaElevador or p is BuracoNegro or p is Cachoeira:
 			_juntar(lista, p)
 	var melhor := Vector2.INF
 	for p in lista:
 		var onde: Vector2 = p.mira() if p is Cipo else Vector2(p.x, p.pouso_mais_baixo) if p is Cachoeira else p.position
 		if melhor == Vector2.INF or de.distance_squared_to(onde) < de.distance_squared_to(melhor):
-			melhor = onde
+			melhor = onde	
 	return melhor
 
 
@@ -362,7 +478,7 @@ func _procurar(e: Movimento.Estado, apoio: Node2D, primeiro_serve: bool) -> bool
 		_fila = _candidatas(apoio)
 		_variante = 0
 		_melhor = null
-	var opcoes := _variantes_tronco if apoio is Tronco else _variantes_chao if e.no_chao else _variantes_ar
+	var opcoes := _variantes_cipo if apoio is Plataforma and apoio.planeta else _variantes_tronco if apoio is Tronco else _variantes_chao if e.no_chao else _variantes_ar
 	_passos_simulados = 0
 	while not _fila.is_empty():
 		var limite := PASSOS_NO_TRONCO if apoio is Tronco else PASSOS_POR_QUADRO
@@ -416,6 +532,10 @@ func _simular(inicio: Movimento.Estado, plano: Plano, apoio: Node2D, atraso := 0
 	var e := inicio.copiar()
 	var alvo := plano.alvo
 	var t := atraso ## Daqui a quanto tempo o plano começaria.
+	var blocos: Array[Rect2] = []
+	for b: Plataforma in plataformas.get_children():
+		if b.bloco and not b.saindo and not b.is_queued_for_deletion():
+			blocos.append(b.area())
 	for i in PASSOS_MAXIMOS:
 		_passos_simulados += 1
 		var entrada := _comando(plano, e, apoio, PASSO)
@@ -424,10 +544,24 @@ func _simular(inicio: Movimento.Estado, plano: Plano, apoio: Node2D, atraso := 0
 		if apoio is Tronco and e.no_chao and t < apoio.cachoeira.restante() and apoio.levar(e, PASSO, t + PASSO):
 			t += PASSO
 			continue
-		e.pos += e.vel * PASSO
-		Movimento.limitar_lateral(e)
+		var atravessa := Movimento.no_bloco(e, blocos, PASSO)
+		var antes := e.pos
+		if not atravessa:
+			e.pos += e.vel * PASSO
+		if not e.atravessando:
+			Movimento.limitar_lateral(e)
 		t += PASSO
 		e.no_chao = false
+		if atravessa:
+			continue
+		# Bloco é parede dos lados e teto por baixo. Por cima, pousa como nas outras.
+		if Movimento.dentro_de_bloco(e.pos, blocos) and not Movimento.dentro_de_bloco(antes, blocos):
+			if not Movimento.dentro_de_bloco(Vector2(antes.x, e.pos.y), blocos):
+				e.pos.x = antes.x
+				e.vel.x = 0.0
+			elif e.vel.y < 0.0:
+				e.pos.y = antes.y
+				e.vel.y = 0.0
 		var pes := e.pos.y + Movimento.MEIO_CORPO
 		if alvo is Cipo and (jogador == null or t >= jogador.sem_cipo):
 			var altura: float = alvo.onde_toca(e.pos, t, 12.0)
@@ -441,6 +575,8 @@ func _simular(inicio: Movimento.Estado, plano: Plano, apoio: Node2D, atraso := 0
 			return alvo.restante() - t
 		if alvo is Trampolim and jogador not in alvo.pisaram and e.vel.y > 0.0 and absf(e.pos.x - alvo.position.x) < Trampolim.MEIA_LARGURA - 10.0 \
 				and pes_antes <= alvo.topo() + 2.0 and e.pos.y + Movimento.MEIO_CORPO >= alvo.topo():
+			return alvo.restante() - t
+		if alvo is BuracoNegro and e.pos.distance_to(alvo.position) < BuracoNegro.RAIO - 8.0:
 			return alvo.restante() - t
 		if alvo is BolhaElevador and e.pos.distance_to(alvo.position) < BolhaElevador.RAIO - 10.0:
 			return alvo.restante() - t
@@ -464,6 +600,10 @@ func _simular(inicio: Movimento.Estado, plano: Plano, apoio: Node2D, atraso := 0
 				return alvo.restante() - t
 		# Já passou do alvo caindo e não tem mais dash para se salvar.
 		var sem_dash := plano.tempo_dash < 0.0 or (plano.usou_dash and e.dash_restante <= 0.0)
+		if alvo is Plataforma and alvo.travessia == "portal" and not plano.atravessou:
+			sem_dash = false # O alvo pode estar em qualquer lugar: falta o portal.
+		if alvo is Plataforma and alvo.exige_dash and plano.atravessou and e.dash_disponivel:
+			sem_dash = false
 		# Tronco rápido passa pelo corpo e só depois a queda o alcança.
 		var caindo_nele: bool = e.vel.y > (alvo.cachoeira.velocidade if alvo is Tronco else 0.0)
 		if pes > 760.0 or (plano.saiu and sem_dash and caindo_nele and pes > topo_do_alvo + 20.0):
@@ -481,6 +621,13 @@ func _comando(p: Plano, e: Movimento.Estado, apoio: Node2D, dt: float) -> Movime
 		return Movimento.Entrada.new() # Jogado pelo barril: não aperta nada.
 	var c := Movimento.Entrada.new()
 	c.segurando_pulo = true
+	if e.atravessando: # Lá dentro não há o que fazer.
+		p.atravessou = true
+		p.tempo_ar += dt
+		return c
+	if p.alvo is Plataforma and p.alvo.travessia == "portal" and not p.atravessou \
+			and (e.dash_disponivel or e.no_chao):
+		return _ir_ao_portal(p, e, apoio, dt)
 	var distancia: float = (p.alvo.mira().x if p.alvo is Cipo else p.alvo.position.x) - e.pos.x
 	if p.alvo is Plataforma or p.alvo is Tronco:
 		distancia += desvio
@@ -512,12 +659,56 @@ func _comando(p: Plano, e: Movimento.Estado, apoio: Node2D, dt: float) -> Movime
 		c.eixo.x = lado
 	if e.lancado or e.embalo != 0.0:
 		c.eixo.x = Movimento.corrigir_voo(e, Vector2(e.pos.x + distancia, p.alvo.topo() + Plataforma.ALTURA / 2.0))
-	if p.tempo_dash >= 0.0 and not p.usou_dash and p.tempo_ar >= p.tempo_dash:
+	var pede: bool = p.alvo is Plataforma and p.alvo.exige_dash and p.alvo.travessia != ""
+	# Saiu do bloco e o alvo pede dash: na hora se ele está acima, senão ao cair até ele.
+	if pede and p.atravessou and not p.dash_na_saida and e.dash_disponivel:
+		var acima: bool = p.alvo.topo() < e.pos.y + Movimento.MEIO_CORPO - 4.0
+		if acima or (e.vel.y >= 0.0 and p.alvo.topo() < e.pos.y + Movimento.MEIO_CORPO + 40.0):
+			p.dash_na_saida = true
+			c.dash = true
+			c.eixo = Vector2(lado if absf(distancia) > 30.0 else 0.0, -1.0 if acima else 0.0)
+	elif p.tempo_dash >= 0.0 and not p.usou_dash and p.tempo_ar >= p.tempo_dash:
 		p.usou_dash = true
 		c.dash = true
 		c.eixo = Vector2(lado, -1.0 if p.dash_para_cima else 0.0)
-	elif _da_para_cair_rapido(p, e, distancia):
+		if p.alvo is Plataforma and p.alvo.travessia == "cima" and p.dash_para_cima:
+			c.eixo.x = 0.0 # Reto para cima, por dentro do bloco.
+	elif not pede and _da_para_cair_rapido(p, e, distancia):
 		c.eixo.y = 1.0
+	return c
+
+
+## Sai da plataforma na direção da entrada e dá o dash quando está em frente a ela.
+func _ir_ao_portal(p: Plano, e: Movimento.Estado, apoio: Node2D, dt: float) -> Movimento.Entrada:
+	var c := Movimento.Entrada.new()
+	c.segurando_pulo = true
+	var rumo: Vector2 = p.alvo.portal_rumo
+	var falta: Vector2 = p.alvo.portal_entrada - e.pos
+	var lado := signf(rumo.x) if rumo.x != 0.0 else signf(falta.x)
+	if not p.saiu:
+		if not e.no_chao:
+			p.saiu = true
+		else:
+			c.eixo.x = lado
+			if p.saida == Saida.PULAR_JA or (p.saida != Saida.CAIR_DA_BORDA and apoio is Plataforma \
+					and (e.pos.x - apoio.position.x) * lado > apoio.largura / 2.0):
+				c.pular = true
+				p.saiu = true
+			return c
+	p.tempo_ar += dt
+	if rumo.x != 0.0:
+		c.eixo.x = lado
+		if absf(falta.y) < 80.0 and absf(falta.x) < 160.0:
+			c.dash = e.dash_disponivel
+			c.eixo = rumo
+	else:
+		var freio := e.vel.x * e.vel.x / (2.0 * Movimento.ACELERACAO_AR)
+		if absf(falta.x) > 8.0 and (signf(e.vel.x) != signf(falta.x) or absf(falta.x) > freio):
+			c.eixo.x = signf(falta.x)
+		if absf(falta.x) < 70.0 and falta.y * rumo.y > 0.0 and absf(falta.y) < 150.0:
+			c.dash = e.dash_disponivel
+			c.eixo = rumo
+	p.usou_dash = p.usou_dash or c.dash
 	return c
 
 

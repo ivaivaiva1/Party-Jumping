@@ -15,7 +15,7 @@ var _pisao := 0.0
 var morta := false
 ## Segundos de voo, desde a plataforma, para chegar até ela.
 var chegada := 0.0
-var pisaram: Array[Node] = [] ## Cada jogador quica uma vez só.
+var pisaram: Array[Node] = [] ## Quem já pisou pode quicar de novo enquanto ela viver.
 
 
 func configurar(posicao: Vector2, para: Vector2) -> void:
@@ -33,7 +33,7 @@ func pisada_por(corpo: Vector2, velocidade: Vector2) -> bool:
 	if velocidade.y <= 0.0 or absf(corpo.x - position.x) > MEIA_CABECA:
 		return false
 	var pes := corpo.y + Movimento.MEIO_CORPO - (position.y - RAIO)
-	return pes >= -6.0 and pes <= 24.0
+	return pes >= 2.0 and pes <= 32.0
 
 
 ## Some da vista, mas continua contando o tempo dela (quem a tira é o relógio).

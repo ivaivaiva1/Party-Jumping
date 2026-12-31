@@ -33,7 +33,7 @@ func _initialize() -> void:
 		_pontos = maxi(_pontos, p))
 	await process_frame
 	for i in Mundos.LISTA.size():
-		if Mundos.LISTA[i].get("gelo", false):
+		if Mundos.LISTA[i].get("circo", false):
 			_jogo.mundo_inicial = i
 	_proximo_modo()
 	physics_frame.connect(_conferir)

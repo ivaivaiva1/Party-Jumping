@@ -5,7 +5,7 @@ extends Node2D
 ## Só conversa com o jogador: não mexe nas plataformas nem no ritmo delas.
 
 const ALTURA_DO_ESTOURO := 700.0
-const RECARGA := 60.0
+const RECARGA := 30.0
 const IMPULSO := 1350.0 ## Sobe uns 500 pixels.
 const Skins := preload("res://scripts/skins.gd")
 const RAIO := Skins.RAIO_BOLHA
@@ -70,7 +70,7 @@ func _ajuste() -> Array:
 
 
 func _draw() -> void:
-	if jogador.na_bolha(): # Dentro da bolha que sobe, a dele não aparece.
+	if jogador.na_bolha() or jogador.no_buraco(): # Dentro da bolha que sobe, a dele não aparece.
 		return
 	var ajuste := _ajuste()
 	var centro: Vector2 = ajuste[0]

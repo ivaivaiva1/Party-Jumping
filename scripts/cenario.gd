@@ -22,14 +22,18 @@ const CAMADAS := [
 
 var _cor_fundo := Color.BLACK
 var _floresta := false
-var _gelo := false
+var _circo := false
+var _praia := false
+var _estrelas := false
 var _tempo := 0.0
 
 
 func mostrar(mundo: Dictionary) -> void:
 	_cor_fundo = mundo.fundo
 	_floresta = mundo.floresta
-	_gelo = mundo.get("gelo", false)
+	_circo = mundo.get("circo", false)
+	_praia = mundo.get("praia", false)
+	_estrelas = mundo.get("estrelas", false)
 	queue_redraw()
 	# Surge aos poucos a partir do preto.
 	modulate = Color.BLACK
@@ -37,7 +41,7 @@ func mostrar(mundo: Dictionary) -> void:
 
 
 func _process(delta: float) -> void:
-	if _floresta or _gelo:
+	if _floresta or _circo or _praia or _estrelas:
 		_tempo += delta
 		$Vagalumes.queue_redraw()
 
@@ -49,9 +53,13 @@ func _ready() -> void:
 
 func _draw() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), _cor_fundo)
-	$Vagalumes.visible = _floresta or _gelo
-	if _gelo:
-		_desenhar_montanhas()
+	$Vagalumes.visible = _floresta or _circo or _praia or _estrelas
+	if _estrelas:
+		_desenhar_ceu()
+	if _praia:
+		_desenhar_praia()
+	if _circo:
+		_desenhar_lona()
 	if not _floresta:
 		return
 	if FUNDO_DO_PACK:
@@ -104,27 +112,102 @@ func _desenhar_pack() -> void:
 			draw_texture_rect(arte, Rect2(Vector2(i * tamanho.x, camada.y), tamanho), false, camada.cor)
 
 
-func _desenhar_montanhas() -> void:
-	for i in 7:
-		var x := i * 220.0 - 20.0
-		var alto := 330.0 + (i % 3) * 70.0
-		var pico := Vector2(x, alto)
-		draw_colored_polygon(PackedVector2Array([Vector2(x - 190, CHAO), pico, Vector2(x + 190, CHAO)]), Color(0.09, 0.16, 0.29))
-		var p := 60.0 / (CHAO - alto)
+## Lona listrada do circo, aberta a partir do alto. Escura para o jogador e as
+## plataformas aparecerem bem.
+func _desenhar_lona() -> void:
+	var pico := Vector2(640, -260)
+	for i in range(-8, 9, 2):
 		draw_colored_polygon(PackedVector2Array([
-			pico.lerp(Vector2(x - 190, CHAO), p), pico, pico.lerp(Vector2(x + 190, CHAO), p)]), Color(0.3, 0.42, 0.6))
+			pico, Vector2(640 + i * 130.0 + 65.0, CHAO), Vector2(640 + i * 130.0 - 65.0, CHAO)]), Color(0.22, 0.14, 0.13))
+	# Babado no alto, como a beirada da lona.
+	for i in 16:
+		var cor := Color(0.36, 0.07, 0.09) if i % 2 == 0 else Color(0.4, 0.3, 0.24)
+		draw_rect(Rect2(i * 80.0, 0, 80, 22), cor)
+		draw_circle(Vector2(i * 80.0 + 40.0, 22), 40.0 * 0.5, cor)
+	# Muro baixo do picadeiro.
+	draw_rect(Rect2(0, CHAO - 34.0, 1280, 34), Color(0.3, 0.07, 0.09))
+	draw_rect(Rect2(0, CHAO - 34.0, 1280, 5), Color(0.55, 0.4, 0.16))
+	for i in 17:
+		_estrela(Vector2(i * 80.0, CHAO - 14.0), 8.0, Color(0.55, 0.4, 0.16))
 
 
-## Neve do fundo: só enfeite, pequena e apagada para não confundir com os flocos.
-func _desenhar_neve() -> void:
-	for i in 60:
-		var p := Vector2(fmod(i * 397.0, 1280.0) + sin(_tempo + i) * 12.0, fmod(i * 173.0 + _tempo * (25.0 + i % 5 * 8.0), CHAO))
-		$Vagalumes.draw_rect(Rect2(p, Vector2(3, 3)), Color(1, 1, 1, 0.25))
+func _estrela(centro: Vector2, raio: float, cor: Color) -> void:
+	var pontos := PackedVector2Array()
+	for i in 10:
+		var r := raio if i % 2 == 0 else raio * 0.45
+		pontos.append(centro + Vector2.from_angle(TAU * i / 10.0 - PI / 2.0) * r)
+	draw_colored_polygon(pontos, cor)
+
+
+## Sol, mar, areia e coqueiros nas laterais. Tudo apagado, para o jogador e as
+## plataformas aparecerem bem.
+func _desenhar_praia() -> void:
+	draw_rect(Rect2(0, 330, 1280, 180), Color(0.16, 0.35, 0.48)) # Céu perto do mar.
+	draw_circle(Vector2(1040, 190), 92.0, Color(1.0, 0.8, 0.45, 0.18))
+	draw_circle(Vector2(1040, 190), 62.0, Color(0.95, 0.76, 0.42))
+	draw_rect(Rect2(0, 510, 1280, 210), Color(0.06, 0.23, 0.34)) # Mar.
+	draw_rect(Rect2(0, CHAO - 46.0, 1280, 46), Color(0.46, 0.37, 0.23)) # Areia.
+	for lado: float in [1.0, -1.0]:
+		var pe := Vector2(640.0 - lado * 590.0, CHAO - 30.0)
+		var topo := pe + Vector2(lado * 70.0, -300.0)
+		draw_polyline(PackedVector2Array([pe, pe + Vector2(lado * 14.0, -110), pe + Vector2(lado * 40.0, -215), topo]),
+			Color(0.2, 0.14, 0.1), 18.0)
+		for angulo: float in [-2.9, -2.3, -1.6, -0.9, -0.2, 0.45]:
+			var ponta := topo + Vector2.from_angle(angulo) * 120.0 + Vector2(0, 34)
+			draw_colored_polygon(PackedVector2Array([
+				topo, topo + Vector2.from_angle(angulo) * 75.0 + Vector2(0, -14), ponta,
+				topo + Vector2.from_angle(angulo) * 55.0 + Vector2(0, 14)]), Color(0.08, 0.27, 0.19))
+
+
+## Fundo escuro, só com pontinhos de estrela.
+func _desenhar_ceu() -> void:
+	# Semente fixa: o céu é sempre o mesmo.
+	var sorte := RandomNumberGenerator.new()
+	sorte.seed = 11
+	for i in 130:
+		var p := Vector2(sorte.randf_range(0, 1280), sorte.randf_range(0, CHAO))
+		draw_rect(Rect2(p, Vector2(2, 2)), Color(0.85, 0.88, 1.0, sorte.randf_range(0.15, 0.45)))
+
+
+func _desenhar_ondas() -> void:
+	for linha in 4:
+		var onda := PackedVector2Array()
+		var y := 514.0 + linha * 46.0
+		for i in 65:
+			var x := i * 20.0
+			onda.append(Vector2(x, y + sin(x * 0.03 + _tempo * (1.2 + linha * 0.25) + linha * 2.0) * 4.0))
+		$Vagalumes.draw_polyline(onda, Color(0.8, 0.95, 1.0, 0.2 if linha == 3 else 0.12), 3.0)
+
+
+## Só enfeite: fios de lâmpadas piscando e bandeirinhas, apagados para não
+## confundir com o que se joga.
+func _desenhar_luzes() -> void:
+	var cores := [Color(1.0, 0.8, 0.3), Color(1.0, 0.4, 0.4), Color(0.4, 0.8, 1.0)]
+	for vao in 4:
+		var fio := PackedVector2Array()
+		for i in 9:
+			var p := i / 8.0
+			fio.append(Vector2((vao + p) * 320.0, 44.0 + sin(p * PI) * 42.0))
+		$Vagalumes.draw_polyline(fio, Color(1, 1, 1, 0.15), 1.5)
+		for i in range(1, 8):
+			var cor: Color = cores[(vao * 7 + i) % cores.size()]
+			var brilho := 0.35 + 0.2 * sin(_tempo * 3.0 + vao * 2.0 + i * 2.3)
+			if i % 2 == 0:
+				$Vagalumes.draw_colored_polygon(PackedVector2Array([
+					fio[i] + Vector2(-9, 0), fio[i] + Vector2(9, 0), fio[i] + Vector2(0, 18)]), Color(cor, 0.3))
+				continue
+			$Vagalumes.draw_circle(fio[i] + Vector2(0, 5), 9.0, Color(cor, brilho * 0.25))
+			$Vagalumes.draw_circle(fio[i] + Vector2(0, 5), 3.5, Color(cor, brilho + 0.2))
 
 
 func _desenhar_vagalumes() -> void:
-	if _gelo:
-		_desenhar_neve()
+	if _estrelas:
+		return # Só os pontinhos parados.
+	if _praia:
+		_desenhar_ondas()
+		return
+	if _circo:
+		_desenhar_luzes()
 		return
 	for i in VAGALUMES:
 		var base := Vector2(fmod(i * 397.0, 1200.0) + 40.0, 260.0 + fmod(i * 173.0, 400.0))

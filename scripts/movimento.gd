@@ -31,6 +31,7 @@ const DASH_EXTRA_DO_ANEL := DASH_DISTANCIA / DASH_VELOCIDADE ## O tempo de mais 
 
 const MEIO_CORPO := 16.0
 const LARGURA_TELA := 1280.0
+const ALTURA_TELA := 720.0
 
 
 class Estado:
@@ -47,6 +48,7 @@ class Estado:
 	var dash_recarga := 0.0
 	var dash_disponivel := true
 	var dash_direcao := Vector2.RIGHT
+	var atravessando := false ## Dentro de um bloco, indo reto até sair.
 	var olhando := 1.0
 	var forca_barril := 0.0 ## Quanto falta para a força do disparo acabar.
 	var lancado := false ## Ainda com o embalo do barril: até pousar, frear ou dar dash.
@@ -69,6 +71,7 @@ class Estado:
 		c.dash_recarga = dash_recarga
 		c.dash_disponivel = dash_disponivel
 		c.dash_direcao = dash_direcao
+		c.atravessando = atravessando
 		c.olhando = olhando
 		c.lancado = lancado
 		c.forca_barril = forca_barril
@@ -88,6 +91,9 @@ class Entrada:
 static func passo(e: Estado, entrada: Entrada, dt: float) -> void:
 	e.dash_recarga = maxf(0.0, e.dash_recarga - dt)
 	e.buffer = BUFFER_PULO if entrada.pular else maxf(0.0, e.buffer - dt)
+	if e.atravessando: # Nada muda o rumo nem a velocidade (ver no_bloco).
+		e.vel = e.dash_direcao * DASH_VELOCIDADE
+		return
 	if e.no_chao:
 		e.coiote = COIOTE
 		e.subindo_do_pulo = false
@@ -171,6 +177,68 @@ static func passo(e: Estado, entrada: Entrada, dt: float) -> void:
 	elif e.subindo_do_pulo and not entrada.segurando_pulo and e.vel.y < 0.0:
 		e.vel.y *= CORTE_PULO
 		e.subindo_do_pulo = false
+
+
+## O corpo, naquele lugar, está dentro de algum destes blocos? Só encostar não conta.
+static func dentro_de_bloco(pos: Vector2, blocos: Array[Rect2]) -> bool:
+	var corpo := Rect2(pos - Vector2(MEIO_CORPO, MEIO_CORPO), Vector2(MEIO_CORPO, MEIO_CORPO) * 2.0).grow(-0.5)
+	for b in blocos:
+		if corpo.intersects(b):
+			return true
+	return false
+
+
+## Quanto além do fim do dash um bloco ainda puxa o jogador para dentro: cobre
+## um vão de até 16 px.
+const FOLGA_DO_BLOCO := 17.0
+
+
+## O dash na direção de um bloco entra nele e segue reto, na velocidade do dash,
+## até sair do outro lado, onde o dash volta (o pulo não). Chamar depois de "passo".
+## Devolve true enquanto está dentro: ela mesma move "pos", sem colisão nenhuma.
+static func no_bloco(e: Estado, blocos: Array[Rect2], dt: float) -> bool:
+	if not e.atravessando:
+		if e.dash_restante <= 0.0:
+			return false
+		if not dentro_de_bloco(e.pos + e.vel * dt, blocos):
+			# O dash vai acabar quase encostando num bloco: estica até entrar nele.
+			var falta := e.dash_direcao * FOLGA_DO_BLOCO
+			if e.dash_restante > dt or not dentro_de_bloco(e.pos + e.vel * dt + falta, blocos):
+				return false
+			e.pos += falta
+		e.atravessando = true
+	e.vel = e.dash_direcao * DASH_VELOCIDADE
+	e.dash_restante = dt * 2.0 # Continua em dash enquanto está dentro.
+	e.no_chao = false
+	e.subindo_do_pulo = false
+	var novo := e.pos + e.vel * dt
+	# Um bloco colado na borda da tela é um portal: quem passa da borda por dentro
+	# dele reaparece do outro lado, no mesmo lugar, dentro do par.
+	var portal := _em_portal(e.pos, blocos) or _em_portal(novo, blocos)
+	if portal:
+		novo.x = fposmod(novo.x, LARGURA_TELA)
+		novo.y = fposmod(novo.y, ALTURA_TELA)
+	var na_parede := not portal and (novo.x < MEIO_CORPO or novo.x > LARGURA_TELA - MEIO_CORPO)
+	if na_parede or not dentro_de_bloco(novo, blocos): # Saiu.
+		e.atravessando = false
+		e.dash_restante = 0.0
+		e.coiote = 0.0
+		e.dash_disponivel = true
+		e.dash_recarga = 0.0
+		e.vel = e.dash_direcao * VELOCIDADE
+		# Saindo para cima do portal de baixo, leva o embalo de um pulo.
+		if e.dash_direcao.y < -0.5 and _em_portal(e.pos, blocos) and e.pos.y > ALTURA_TELA - 160.0:
+			e.vel.y = -FORCA_PULO
+	e.pos = novo
+	return true
+
+
+static func _em_portal(pos: Vector2, blocos: Array[Rect2]) -> bool:
+	for b in blocos:
+		if (b.position.x <= 0.0 or b.position.y <= 0.0 or b.end.x >= LARGURA_TELA or b.end.y >= ALTURA_TELA) \
+				and dentro_de_bloco(pos, [b]):
+			return true
+	return false
 
 
 ## Para que lado corrigir o voo do barril: olha onde ele cairia sem mexer em nada.

@@ -2,6 +2,7 @@ class_name Jogador
 extends CharacterBody2D
 
 signal pousou(passo: Node2D) ## Plataforma ou Entidade.
+signal atravessou ## Entrou num bloco ou portal do mundo das estrelas.
 
 const Skins := preload("res://scripts/skins.gd")
 const Sobreposicao := preload("res://shaders/sobreposicao.gdshader")
@@ -25,7 +26,13 @@ const IMUNE_AO_GELO := 1.5 ## Depois de descongelar, os flocos não pegam.
 const COR_CONGELADO := Color(0.5, 0.8, 1.6)
 var congelado := 0.0
 var _elevador: BolhaElevador = null ## A bolha que sobe, se está dentro.
+var _buraco: BuracoNegro = null ## O buraco negro que o engoliu.
 var _imune := 0.0
+var mira := Vector2.ZERO ## Direção que aponta de dentro do buraco negro.
+var _planeta: Plataforma = null ## Em qual está andando.
+var _fora_de: Plataforma = null ## O que acabou de deixar: não puxa até sair do campo.
+var _angulo := 0.0
+var _distancia := 0.0 ## Do centro do planeta, enquanto é puxado.
 var _barril: Barril = null
 var _tempo_barril := 0.0 ## Há quanto tempo está dentro.
 var _cipo: Cipo = null
@@ -139,9 +146,13 @@ func renascer(posicao: Vector2) -> void:
 	apoio = null
 	_barril = null
 	_elevador = null
+	_buraco = null
+	_planeta = null
+	_fora_de = null
 	_cipo = null
 	tronco = null
 	_corpo.rotation = 0.0
+	_corpo.position = Vector2(0, Movimento.MEIO_CORPO)
 	_corpo.show()
 	ativo = true
 	visible = true
@@ -169,6 +180,19 @@ func _physics_process(delta: float) -> void:
 	if _elevador:
 		_subir_na_bolha()
 		return
+	if _buraco:
+		if is_instance_valid(_buraco) and not _buraco.saindo:
+			position = _buraco.position
+			estado.pos = position
+			if _buraco.fase == BuracoNegro.Fase.SOLTANDO:
+				_escolher_a_saida(delta)
+			return
+		sair_do_buraco(position, 0.0) # Sumiu sem soltar (não deve acontecer).
+	if _planeta:
+		_andar_no_planeta(delta)
+		return
+	if not no_cipo() and _ser_puxado():
+		return
 	if not is_instance_valid(tronco) or tronco.saindo:
 		tronco = null # A cachoeira secou.
 	if not is_instance_valid(apoio):
@@ -194,12 +218,25 @@ func _physics_process(delta: float) -> void:
 		estado.areia = tronco == null and apoio != null and apoio.areia
 		estado.gelo = tronco == null and apoio != null and apoio.escorrega()
 	Movimento.passo(estado, entrada, delta)
+	if _passar_pelos_blocos(delta):
+		return
 	if tronco:
 		if tronco.levar(estado, delta):
 			position = estado.pos
 			_animar(delta)
 			return
 		tronco = null
+	# Pulou da que anda (andando, ou depois do arremesso, para quem perdeu): leva a
+	# força dela, até pousar ou frear. É o que deixa o alvo ao alcance.
+	if apoio and (apoio.andando or apoio.arremessada) and estado.subindo_do_pulo and estado.vel.y < 0.0:
+		estado.vel.x = apoio.lado_da_andada * apoio.forca_do_arremesso
+		estado.lancado = true
+	if apoio and apoio.carrega(): # Vai junto com a plataforma que se mexe.
+		if apoio.levar(estado, delta):
+			position = estado.pos
+			_animar(delta)
+			return
+		apoio = null
 	var pes_antes := position.y + Movimento.MEIO_CORPO
 	velocity = estado.vel
 	move_and_slide()
@@ -222,6 +259,39 @@ func _physics_process(delta: float) -> void:
 	else:
 		_tentar_pousar_no_tronco(pes_antes, delta)
 	_animar(delta)
+
+
+## Atravessando um bloco no dash, anda sem colisão e devolve true. Fora disso,
+## quem estiver dentro de um (o bloco nasceu em cima da pessoa) passa por ele até sair.
+func _passar_pelos_blocos(delta: float) -> bool:
+	var blocos: Array = get_tree().get_nodes_in_group(&"blocos").filter(
+		func(b: Plataforma) -> bool: return not b.saindo and not b.is_queued_for_deletion() and b.idade >= Plataforma.TEMPO_SURGINDO)
+	var areas: Array[Rect2] = []
+	for b: Plataforma in blocos:
+		areas.append(b.area())
+	var entrando := not estado.atravessando
+	if Movimento.no_bloco(estado, areas, delta):
+		if entrando: # Atravessar conta como passar por ele.
+			atravessou.emit()
+			for b: Plataforma in blocos:
+				var um: Array[Rect2] = [b.area()]
+				if Movimento.dentro_de_bloco(estado.pos + estado.dash_direcao * Movimento.DASH_VELOCIDADE * delta, um):
+					pousou.emit(b)
+		if not estado.atravessando: # No portal ele passa da borda.
+			Movimento.limitar_lateral(estado)
+		position = estado.pos
+		velocity = estado.vel
+		tronco = null
+		apoio = null
+		_animar(delta)
+		return true
+	for b: Plataforma in blocos:
+		var um: Array[Rect2] = [b.area()]
+		if Movimento.dentro_de_bloco(position, um):
+			add_collision_exception_with(b)
+		else:
+			remove_collision_exception_with(b)
+	return false
 
 
 func _tentar_pousar_no_tronco(pes_antes: float, delta: float) -> void:
@@ -290,10 +360,100 @@ func _escalar(sentido: float, delta: float) -> void:
 	altura_cipo = clampf(altura_cipo + sentido * velocidade * delta / _cipo.comprimento, topo, 1.0)
 
 
+func no_planeta() -> bool:
+	return _planeta != null
+
+
+## Entrou no campo de um planetinha?
+func _ser_puxado() -> bool:
+	if not is_instance_valid(_fora_de):
+		_fora_de = null
+	elif position.distance_to(_fora_de.centro_do_planeta()) > Planeta.CAMPO + 5.0:
+		_fora_de = null
+	for p: Plataforma in get_tree().get_nodes_in_group(&"planetas"):
+		if p == _fora_de or p.saindo or p.is_queued_for_deletion() or p.idade < Plataforma.TEMPO_SURGINDO:
+			continue
+		var de := position - p.centro_do_planeta()
+		if de.length() < Planeta.CAMPO:
+			_planeta = p
+			_angulo = de.angle()
+			_distancia = de.length()
+			apoio = null
+			tronco = null
+			estado = Movimento.Estado.new()
+			estado.pos = position
+			velocity = Vector2.ZERO
+			pousou.emit(p)
+			return true
+	return false
+
+
+func _andar_no_planeta(delta: float) -> void:
+	if not is_instance_valid(_planeta) or _planeta.saindo or _planeta.is_queued_for_deletion():
+		_deixar_o_planeta() # Sumiu debaixo dele: cai.
+		return
+	estado.pos = position
+	estado.no_chao = true
+	var entrada: Movimento.Entrada = bot.decidir(estado, _planeta, delta) if bot else _ler_teclado()
+	if congelado > 0.0:
+		entrada = Movimento.Entrada.new()
+	var rumo := Vector2.from_angle(_angulo)
+	if entrada.pular or entrada.dash:
+		estado = Movimento.Estado.new()
+		estado.pos = position
+		estado.vel = rumo * Movimento.FORCA_PULO
+		estado.lancado = true
+		if entrada.eixo.x != 0.0:
+			estado.olhando = signf(entrada.eixo.x)
+		if entrada.dash: # Sem seta, o dash sai para fora do planeta.
+			if entrada.eixo == Vector2.ZERO:
+				entrada.eixo = rumo
+			entrada.pular = false
+			Movimento.passo(estado, entrada, delta)
+		velocity = estado.vel
+		_corpo.scale = Vector2(0.6, 1.5)
+		_deixar_o_planeta()
+		return
+	_angulo = wrapf(_angulo + entrada.eixo.x * Planeta.GIRO * delta, -PI, PI)
+	_distancia = move_toward(_distancia, Planeta.RAIO + Movimento.MEIO_CORPO, Planeta.PUXAO * delta)
+	rumo = Vector2.from_angle(_angulo)
+	position = _planeta.centro_do_planeta() + rumo * _distancia
+	estado.pos = position
+	estado.vel = Vector2.ZERO
+	if entrada.eixo.x != 0.0:
+		estado.olhando = signf(entrada.eixo.x)
+	# De pé sobre a superfície, qualquer que seja o lado.
+	_corpo.position = -rumo * Movimento.MEIO_CORPO
+	_corpo.rotation = _angulo + PI / 2.0
+	$Corpo/Olho.position.x = 7.0 * estado.olhando
+	_corpo.scale = Vector2.ONE
+	_animar_skin("andando" if entrada.eixo.x != 0.0 else "parado")
+
+
+func _deixar_o_planeta() -> void:
+	_fora_de = _planeta if is_instance_valid(_planeta) else null
+	_planeta = null
+	_corpo.rotation = 0.0
+	_corpo.position = Vector2(0, Movimento.MEIO_CORPO)
+
+
 ## Os pés passaram desta altura, sem nada que o segure?
 func caindo_em(altura: float) -> bool:
-	return not no_barril() and not no_cipo() and not na_bolha() and estado.vel.y >= 0.0 \
-		and position.y + Movimento.MEIO_CORPO >= altura
+	return not no_barril() and not no_cipo() and not na_bolha() and not no_buraco() and not no_planeta() and estado.vel.y >= 0.0 \
+		and position.y + Movimento.MEIO_CORPO >= altura and not estado.atravessando and not _sobre_portal_de_baixo()
+
+
+## O portal da borda de baixo fica mais baixo que a altura do estouro: quem está
+## em cima dele ainda pode entrar, e o bloco é sólido, então não está caindo.
+func _sobre_portal_de_baixo() -> bool:
+	for b: Plataforma in get_tree().get_nodes_in_group(&"blocos"):
+		if b.saindo or b.is_queued_for_deletion() or b.idade < Plataforma.TEMPO_SURGINDO:
+			continue
+		var area := b.area()
+		if area.end.y >= Movimento.ALTURA_TELA and position.y < area.position.y \
+				and absf(position.x - area.get_center().x) < area.size.x / 2.0 + Movimento.MEIO_CORPO:
+			return true
+	return false
 
 
 ## Pisão na cabeça da aranha: sobe com força, com o dash de volta.
@@ -328,6 +488,53 @@ func congelar() -> bool:
 func _descongelar() -> void:
 	congelado = 0.0
 	_corpo.modulate = Color.WHITE
+
+
+func no_buraco() -> bool:
+	return _buraco != null
+
+
+## Some de vista até o buraco negro soltar.
+func entrar_no_buraco(b: BuracoNegro) -> void:
+	_buraco = b
+	b.dentro.append(self)
+	apoio = null
+	tronco = null
+	_corpo.rotation = 0.0
+	_corpo.hide()
+	estado = Movimento.Estado.new()
+	estado.pos = position
+	velocity = Vector2.ZERO
+	cerebro.objeto_usado = b
+	pousou.emit(b)
+
+
+## Aponta com as setas e aperta pulo: sai no dash para lá.
+func _escolher_a_saida(delta: float) -> void:
+	var entrada: Movimento.Entrada = bot.decidir_no_buraco(_buraco, delta) if bot else _ler_teclado()
+	mira = entrada.eixo.normalized()
+	if not entrada.pular or mira == Vector2.ZERO:
+		return
+	_buraco = null
+	estado = Planeta.saindo_do_buraco(position, mira)
+	velocity = estado.vel
+	_corpo.show()
+	_corpo.scale = Vector2(1.5, 0.6) if absf(mira.x) > 0.1 else Vector2(0.6, 1.5)
+
+
+## Só para quando o buraco some sem a pessoa ter saído.
+func sair_do_buraco(onde: Vector2, lado: float) -> void:
+	_buraco = null
+	estado = Movimento.Estado.new()
+	estado.pos = onde
+	estado.vel = Vector2(lado * 90.0, -300.0)
+	estado.pulo_extra = true
+	position = onde
+	velocity = estado.vel
+	_corpo.show()
+	_corpo.scale = Vector2(0.6, 1.5)
+	if bot:
+		bot.replanejar()
 
 
 func na_bolha() -> bool:
@@ -388,6 +595,38 @@ func saltar_no_trampolim(t: Trampolim) -> void:
 		bot.replanejar()
 
 
+## A nuvem chegou no alto: voa, com o dash de volta.
+func ser_lancado(nuvem: Plataforma) -> void:
+	var lado := velocity.x
+	var olhando := estado.olhando
+	estado = Movimento.Estado.new()
+	estado.olhando = olhando
+	estado.pos = Vector2(position.x, nuvem.topo() - Movimento.MEIO_CORPO)
+	estado.vel = Vector2(lado, -Plataforma.NUVEM_IMPULSO)
+	position = estado.pos
+	velocity = estado.vel
+	apoio = null
+	_corpo.scale = Vector2(0.6, 1.5)
+	if bot:
+		bot.replanejar()
+
+
+## A que anda faz pular, com o embalo que leva até o alvo se a pessoa não frear.
+func ser_arremessado(movel: Plataforma) -> void:
+	var olhando := estado.olhando
+	estado = Movimento.Estado.new() # subindo_do_pulo falso: o pulo não é cortado.
+	estado.olhando = olhando
+	estado.pos = Vector2(position.x, movel.topo() - Movimento.MEIO_CORPO)
+	estado.vel = Vector2(movel.lado_da_andada * movel.forca_do_arremesso, -Movimento.FORCA_PULO)
+	estado.lancado = true
+	position = estado.pos
+	velocity = estado.vel
+	apoio = null
+	_corpo.scale = Vector2(0.7, 1.35)
+	if bot:
+		bot.travar(Vector2.ZERO) # Deixa o arremesso levar, até pousar.
+
+
 ## Estouro da bolha: sobe com força, com o pulo e o dash de volta.
 func lancar_para_cima(altura: float, impulso: float) -> void:
 	_descongelar() # A bolha salva de verdade, mesmo quem caiu congelado.
@@ -405,7 +644,7 @@ func lancar_para_cima(altura: float, impulso: float) -> void:
 
 
 func escondido() -> bool:
-	return _barril != null
+	return _barril != null or _buraco != null
 
 
 func no_barril() -> bool:

@@ -26,14 +26,51 @@ const LISTA: Array[Dictionary] = [
 		"areia": 0.10,
 	},
 	{
-		"nome": "World 3 - Ice",
-		"fundo": Color(0.05, 0.09, 0.18),
-		"plataforma": Color(0.55, 0.68, 0.82),
-		"topo": Color(0.95, 0.98, 1.0),
-		"placar": Color(0.14, 0.23, 0.38),
+		"nome": "World 3 - Circus",
+		"fundo": Color(0.13, 0.03, 0.06),
+		"plataforma": Color(0.93, 0.7, 0.24),
+		"topo": Color(1.0, 0.93, 0.75),
+		"placar": Color(0.45, 0.16, 0.14),
 		"floresta": false,
-		"gelo": true, # Montanhas e neve no fundo.
+		"circo": true, # Lona no fundo, e líquido roxo escorrendo das plataformas.
 		# Chance de cada plataforma ser especial. O que falta para 1 é plataforma simples.
 		"objetos": {"gelo_fino": 0.16, "escorrega": 0.16, "trampolim": 0.16, "bolha": 0.16, "anel": 0.16},
+	},
+	{
+		"nome": "World 4 - Beach",
+		"fundo": Color(0.1, 0.27, 0.42),
+		"plataforma": Color(0.93, 0.8, 0.52),
+		"topo": Color(1.0, 0.94, 0.74),
+		"placar": Color(0.24, 0.44, 0.58),
+		"floresta": false,
+		"praia": true, # Céu, mar e areia no fundo.
+		"objetos": {},
+		# Chance de vir a plataforma que cai depois de uma comum, e depois de outra que cai.
+		"cai": 0.35,
+		"cai_repete": 0.7,
+		# Chance de vir a nuvem depois de uma comum. Nunca duas seguidas.
+		"nuvem": 0.25,
+		# Chance de vir a plataforma que anda, com o alvo dela. Nunca duas seguidas.
+		"anda": 0.2,
+	},
+	{
+		"nome": "World 5 - Stars",
+		"fundo": Color(0.13, 0.08, 0.3),
+		"plataforma": Color(0.68, 0.62, 0.92),
+		"topo": Color(0.95, 0.91, 0.82),
+		"placar": Color(0.36, 0.29, 0.62),
+		"floresta": false,
+		"estrelas": true, # Céu estrelado no fundo.
+		"objetos": {},
+		# Chance de a próxima vir do outro lado de um bloco que o dash atravessa.
+		"bloco": 0.5,
+		# Antes disso, a chance de virem os portais nas bordas da tela.
+		"portal": 0.3,
+		# Antes dos dois, a chance de vir o mini buraco negro.
+		"buraco": 0.2,
+		# Depois do buraco, a chance de vir o planetinha. Nunca dois seguidos.
+		"planeta": 0.2,
+		# Chance de cada plataforma ser destruída por um cometa antes da hora.
+		"cometa": 0.1,
 	},
 ]
