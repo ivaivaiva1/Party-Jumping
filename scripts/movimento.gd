@@ -17,6 +17,8 @@ const FORCA_PULO_NA_AREIA := 540.0 ## Sobe pouco mais da metade do pulo normal.
 const CORTE_PULO := 0.45 ## Soltar o botão cedo deixa o pulo mais baixo.
 const COIOTE := 0.09 ## Tempo em que ainda dá para pular depois de sair da borda.
 const BUFFER_PULO := 0.12 ## Pulo apertado pouco antes de pousar ainda vale.
+const MARGEM_DO_CHAO := 20.0 ## Caindo a esta distância do chão, o aperto é pulo, não dash.
+const BUFFER_NO_CHAO := 0.2 ## Dá tempo de cair a margem toda mesmo devagar.
 const TEMPO_FORCA_BARRIL := 0.4 ## Segundos em que a força do disparo manda.
 const CONTROLE_NA_FORCA := 0.1 ## Quanto as setas valem nesse tempo (1 = normal).
 const SUBIDA_NO_CIPO := 80.0 ## Em pixels por segundo. Subir é mais lento que descer.
@@ -49,12 +51,16 @@ class Estado:
 	var dash_disponivel := true
 	var dash_direcao := Vector2.RIGHT
 	var atravessando := false ## Dentro de um bloco, indo reto até sair.
+	var dash_pedido := false ## Apertou lá dentro: o dash sai assim que sair.
+	var dash_pedido_eixo := Vector2.ZERO
 	var olhando := 1.0
 	var forca_barril := 0.0 ## Quanto falta para a força do disparo acabar.
 	var lancado := false ## Ainda com o embalo do barril: até pousar, frear ou dar dash.
 	## O que resta do impulso do cipó: vai se perdendo sozinho em pouco tempo.
 	var embalo := 0.0
 	var impulso_vertical := 0.0 ## A do cipó para cima ou para baixo: entra no pulo.
+	var luas: Array[Vector2] = [] ## Centros das luas na tela, que puxam para si.
+	var buracos: Array[Vector2] = [] ## E os dos buracos negros abertos.
 
 	func copiar() -> Estado:
 		var c := Estado.new()
@@ -72,11 +78,15 @@ class Estado:
 		c.dash_disponivel = dash_disponivel
 		c.dash_direcao = dash_direcao
 		c.atravessando = atravessando
+		c.dash_pedido = dash_pedido
+		c.dash_pedido_eixo = dash_pedido_eixo
 		c.olhando = olhando
 		c.lancado = lancado
 		c.forca_barril = forca_barril
 		c.embalo = embalo
 		c.impulso_vertical = impulso_vertical
+		c.luas = luas.duplicate()
+		c.buracos = buracos.duplicate()
 		return c
 
 
@@ -85,6 +95,9 @@ class Entrada:
 	var pular := false ## Só no instante em que aperta.
 	var segurando_pulo := false
 	var dash := false ## Só no instante em que aperta.
+	var pessoa := false ## Teclado ou controle: sem espera entre dashes.
+	var um_botao := false ## Quem escolheu: apertar pulo sem ter pulo dá o dash.
+	var perto_do_chao := false ## Vai pousar já: o aperto espera o pouso, sem dash.
 
 
 ## Atualiza a velocidade. Quem chama aplica a posição e resolve o pouso.
@@ -93,7 +106,12 @@ static func passo(e: Estado, entrada: Entrada, dt: float) -> void:
 	e.buffer = BUFFER_PULO if entrada.pular else maxf(0.0, e.buffer - dt)
 	if e.atravessando: # Nada muda o rumo nem a velocidade (ver no_bloco).
 		e.vel = e.dash_direcao * DASH_VELOCIDADE
+		if entrada.pessoa and (entrada.dash or (entrada.um_botao and entrada.pular)):
+			e.dash_pedido = true
+			e.dash_pedido_eixo = entrada.eixo
 		return
+	var pedido := e.dash_pedido
+	e.dash_pedido = false
 	if e.no_chao:
 		e.coiote = COIOTE
 		e.subindo_do_pulo = false
@@ -110,10 +128,31 @@ static func passo(e: Estado, entrada: Entrada, dt: float) -> void:
 	else:
 		e.coiote = maxf(0.0, e.coiote - dt)
 
+	# Perto de uma lua, a gravidade dela toma o lugar de parte da do jogo.
+	var lua := 0.0
+	var para_a_lua := Vector2.ZERO
+	for centro in e.luas:
+		var w := Planeta.peso(e.pos, centro)
+		if w > lua:
+			lua = w
+			para_a_lua = (centro - e.pos).normalized()
+	for centro in e.buracos: # O buraco negro puxa do mesmo jeito.
+		var w := BuracoNegro.peso(e.pos, centro)
+		if w > lua:
+			lua = w
+			para_a_lua = (centro - e.pos).normalized()
+
 	if entrada.eixo.x != 0.0:
 		e.olhando = signf(entrada.eixo.x)
 
-	if entrada.dash and e.dash_disponivel and e.dash_recarga <= 0.0:
+	var sem_pulo := not e.no_chao and e.coiote <= 0.0 and not e.pulo_extra
+	var quer_dash := entrada.dash or (pedido and not entrada.um_botao) \
+			or (entrada.um_botao and (entrada.pular or pedido) and sem_pulo and not entrada.perto_do_chao)
+	if entrada.perto_do_chao and entrada.pular:
+		e.buffer = BUFFER_NO_CHAO
+	# Para as pessoas não há espera: um dash novo corta o que estiver em curso.
+	if quer_dash and e.dash_disponivel and (e.dash_recarga <= 0.0 or entrada.pessoa):
+		e.buffer = 0.0 # O aperto virou dash: não vale de novo como pulo no pouso.
 		e.dash_disponivel = false
 		e.lancado = false # O dash quebra a força do barril.
 		e.forca_barril = 0.0
@@ -121,7 +160,10 @@ static func passo(e: Estado, entrada: Entrada, dt: float) -> void:
 		e.dash_recarga = DASH_RECARGA
 		e.dash_restante = DASH_DURACAO
 		e.subindo_do_pulo = false
-		e.dash_direcao = entrada.eixo.normalized() if entrada.eixo != Vector2.ZERO else Vector2(e.olhando, 0.0)
+		var eixo := entrada.eixo
+		if eixo == Vector2.ZERO and pedido:
+			eixo = e.dash_pedido_eixo
+		e.dash_direcao = eixo.normalized() if eixo != Vector2.ZERO else Vector2(e.olhando, 0.0)
 
 	if e.dash_restante > 0.0:
 		e.dash_restante -= dt
@@ -140,6 +182,8 @@ static func passo(e: Estado, entrada: Entrada, dt: float) -> void:
 		var aceleracao := ACELERACAO_CHAO if e.no_chao else ACELERACAO_AR
 		if e.no_chao and e.gelo:
 			aceleracao = ACELERACAO_NO_GELO
+		if entrada.eixo.x == 0.0:
+			aceleracao *= 1.0 - lua # Sem seta, o ar não segura o puxão de lado.
 		if e.embalo != 0.0:
 			e.embalo = move_toward(e.embalo, 0.0, ARRASTO_DO_EMBALO * dt)
 		if e.embalo == 0.0:
@@ -163,6 +207,9 @@ static func passo(e: Estado, entrada: Entrada, dt: float) -> void:
 		e.vel.y = minf(e.vel.y + GRAVIDADE_QUEDA_RAPIDA * dt, QUEDA_RAPIDA_MAXIMA)
 	else:
 		e.vel.y = minf(e.vel.y + GRAVIDADE * dt, QUEDA_MAXIMA)
+	if lua > 0.0: # Tira a fatia da gravidade do jogo e põe a da lua.
+		e.vel.y -= GRAVIDADE * lua * dt
+		e.vel += para_a_lua * GRAVIDADE * lua * dt
 
 	if e.buffer > 0.0 and (e.coiote > 0.0 or e.pulo_extra):
 		# O pulo no ar, da bolha, não sai do chão: é normal mesmo depois da areia.
@@ -177,6 +224,14 @@ static func passo(e: Estado, entrada: Entrada, dt: float) -> void:
 	elif e.subindo_do_pulo and not entrada.segurando_pulo and e.vel.y < 0.0:
 		e.vel.y *= CORTE_PULO
 		e.subindo_do_pulo = false
+	# Dentro do 100% do buraco negro só se vai para ele: nada de cair, embalo ou
+	# seta desviando. Só o dash (que retorna antes daqui) passa por cima.
+	for centro in e.buracos:
+		if e.pos.distance_to(centro) <= BuracoNegro.TODA:
+			e.vel = (centro - e.pos).normalized() * BuracoNegro.PUXAO
+			e.lancado = false
+			e.embalo = 0.0
+			e.subindo_do_pulo = false
 
 
 ## O corpo, naquele lugar, está dentro de algum destes blocos? Só encostar não conta.

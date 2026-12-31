@@ -147,7 +147,11 @@ func _no_planeta(e: Movimento.Estado, planeta: Plataforma, dt: float) -> Movimen
 	var parado := Movimento.Entrada.new()
 	parado.segurando_pulo = true
 	if alvo and _rota_para != alvo:
-		_rota = Planeta.rota_para(centro, alvo.position, alvo.largura)
+		# A que nasceu depois do planeta diz de qual ponta sair.
+		_rota = Planeta.rota_para(centro, alvo.position, alvo.largura, alvo.get_meta(&"ponta", 0.0),
+			PI / 4.0 if alvo.has_meta(&"ponta") else TAU)
+		if _rota == null:
+			_rota = Planeta.rota_para(centro, alvo.position, alvo.largura)
 		_rota_para = alvo
 		_tempo_rota = -1.0
 		_espera = randf_range(REACAO_MIN, REACAO_MAX)
@@ -455,6 +459,9 @@ func _mais_perto(de: Vector2) -> Vector2:
 
 ## Da cachoeira, o que serve são os troncos: o primeiro chega na hora certa.
 func _juntar(lista: Array[Node2D], passo: Node2D) -> void:
+	# Só sabe do buraco negro depois que ele acaba de aparecer.
+	if passo is BuracoNegro and passo.chegando():
+		return
 	if passo is Cachoeira:
 		for i in range(passo.troncos.size() - 1, -1, -1):
 			var t: Tronco = passo.troncos[i]
@@ -536,6 +543,15 @@ func _simular(inicio: Movimento.Estado, plano: Plano, apoio: Node2D, atraso := 0
 	for b: Plataforma in plataformas.get_children():
 		if b.bloco and not b.saindo and not b.is_queued_for_deletion():
 			blocos.append(b.area())
+	e.luas.clear()
+	for b: Plataforma in plataformas.get_children():
+		if b.planeta and not b.saindo and not b.is_queued_for_deletion():
+			e.luas.append(b.centro_do_planeta())
+	e.buracos.clear()
+	# O que só simula pulos para o sorteio não tem entidades.
+	for o in (objetos.get_children() if objetos else []):
+		if o is BuracoNegro and o.puxando():
+			e.buracos.append(o.position)
 	for i in PASSOS_MAXIMOS:
 		_passos_simulados += 1
 		var entrada := _comando(plano, e, apoio, PASSO)
@@ -562,6 +578,15 @@ func _simular(inicio: Movimento.Estado, plano: Plano, apoio: Node2D, atraso := 0
 			elif e.vel.y < 0.0:
 				e.pos.y = antes.y
 				e.vel.y = 0.0
+		# Encostar em uma lua prende nela: só serve se for o alvo.
+		var na_lua := false
+		for centro in e.luas:
+			if Planeta.tocou(e.pos, e.vel, centro):
+				if alvo is Plataforma and alvo.planeta and centro == alvo.centro_do_planeta():
+					return alvo.restante() - t
+				na_lua = true
+		if na_lua and i > 2:
+			return -1.0
 		var pes := e.pos.y + Movimento.MEIO_CORPO
 		if alvo is Cipo and (jogador == null or t >= jogador.sem_cipo):
 			var altura: float = alvo.onde_toca(e.pos, t, 12.0)

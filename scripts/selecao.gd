@@ -114,7 +114,9 @@ func _montar() -> void:
 		seletor.position = Vector2(7, 55)
 		seletor.mudou.connect(_guardar)
 		cartao.add_child(seletor)
-		_texto(cartao, "Joga sozinho" if vaga.bot else jogo.controles(ordem), 195.0, 15)
+		var como := _texto(cartao, "Joga sozinho" if vaga.bot else jogo.controles(ordem, vaga.get("dash_no_pulo", true)), 190.0, 15)
+		if not vaga.bot:
+			_opcao_do_dash(cartao, vaga, como, ordem)
 		_botao(cartao, "Tirar", "Tirar", 282.0, tirar.bind(i))
 	comecar.disabled = lista.size() < MINIMO[modo]
 	comecar.text = "Começar" if not comecar.disabled else "Faltam participantes"
@@ -132,7 +134,23 @@ func _botao(pai: Control, nome: String, texto: String, y: float, ao_apertar: Cal
 	pai.add_child(botao)
 
 
-func _texto(pai: Control, texto: String, y: float, tamanho: int) -> void:
+## Marcada, apertar pulo no ar dá o dash; desmarcada, o dash tem botão próprio.
+func _opcao_do_dash(pai: Control, vaga: Dictionary, como: Label, ordem: int) -> void:
+	var caixa := CheckButton.new()
+	caixa.name = "DashNoPulo"
+	caixa.text = "Dash no botão de pulo"
+	caixa.button_pressed = vaga.get("dash_no_pulo", true)
+	caixa.position = Vector2(25, 251)
+	caixa.size = Vector2(225, 28)
+	caixa.add_theme_font_size_override("font_size", 16)
+	caixa.toggled.connect(func(marcada: bool) -> void:
+		vaga.dash_no_pulo = marcada
+		como.text = jogo.controles(ordem, marcada)
+		_guardar())
+	pai.add_child(caixa)
+
+
+func _texto(pai: Control, texto: String, y: float, tamanho: int) -> Label:
 	var rotulo := Label.new()
 	rotulo.text = texto
 	rotulo.position = Vector2(5, y)
@@ -140,6 +158,7 @@ func _texto(pai: Control, texto: String, y: float, tamanho: int) -> void:
 	rotulo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	rotulo.add_theme_font_size_override("font_size", tamanho)
 	pai.add_child(rotulo)
+	return rotulo
 
 
 func _carregar() -> void:

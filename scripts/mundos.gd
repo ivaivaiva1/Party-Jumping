@@ -62,15 +62,17 @@ const LISTA: Array[Dictionary] = [
 		"floresta": false,
 		"estrelas": true, # Céu estrelado no fundo.
 		"objetos": {},
-		# Chance de a próxima vir do outro lado de um bloco que o dash atravessa.
-		"bloco": 0.5,
-		# Antes disso, a chance de virem os portais nas bordas da tela.
-		"portal": 0.3,
-		# Antes dos dois, a chance de vir o mini buraco negro.
-		"buraco": 0.2,
-		# Depois do buraco, a chance de vir o planetinha. Nunca dois seguidos.
-		"planeta": 0.2,
+		# Primeiro sorteio: a chance de vir plataforma comum. O resto (30%) é
+		# evento, com o peso de cada um abaixo. Buraco nunca vem duas vezes seguidas.
+		"comum": 0.7,
+		"bloco": 40,
+		"portal": 40,
+		"buraco": 20,
+		# Se veio comum, a chance de ela virar um planetinha. Nunca dois seguidos.
+		"planeta": 0.3,
 		# Chance de cada plataforma ser destruída por um cometa antes da hora.
 		"cometa": 0.1,
+		# A chance acima sobe com a dificuldade até este teto, na dificuldade 70.
+		"cometa_no_maximo": 0.3,
 	},
 ]

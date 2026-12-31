@@ -28,9 +28,9 @@ var congelado := 0.0
 var _elevador: BolhaElevador = null ## A bolha que sobe, se está dentro.
 var _buraco: BuracoNegro = null ## O buraco negro que o engoliu.
 var _imune := 0.0
+var _pulo_guardado := false ## Apertado logo antes de encostar na lua.
 var mira := Vector2.ZERO ## Direção que aponta de dentro do buraco negro.
 var _planeta: Plataforma = null ## Em qual está andando.
-var _fora_de: Plataforma = null ## O que acabou de deixar: não puxa até sair do campo.
 var _angulo := 0.0
 var _distancia := 0.0 ## Do centro do planeta, enquanto é puxado.
 var _barril: Barril = null
@@ -50,6 +50,7 @@ var _desloca := Vector2.ZERO ## O "offset" da skin, virada para o lado padrão.
 var skin_de_teste := "" ## A que o bot veste no teste de skins.
 var usa_skin_fixa := false ## Nos modos, a skin vem da vaga, pessoa ou bot.
 var skin_fixa := ""
+var dash_no_pulo := true ## Escolha da pessoa: o botão de pulo também dá o dash.
 var teclas := "" ## Final das ações desta pessoa: "" é o WASD, "_2" são as setinhas.
 var _material := ShaderMaterial.new() ## Transparência onde um player cobre outro.
 static var _imagens := {} ## Quadro da skin -> imagem só dele, para o shader.
@@ -148,7 +149,6 @@ func renascer(posicao: Vector2) -> void:
 	_elevador = null
 	_buraco = null
 	_planeta = null
-	_fora_de = null
 	_cipo = null
 	tronco = null
 	_corpo.rotation = 0.0
@@ -191,7 +191,7 @@ func _physics_process(delta: float) -> void:
 	if _planeta:
 		_andar_no_planeta(delta)
 		return
-	if not no_cipo() and _ser_puxado():
+	if not no_cipo() and _encostar_na_lua():
 		return
 	if not is_instance_valid(tronco) or tronco.saindo:
 		tronco = null # A cachoeira secou.
@@ -217,6 +217,10 @@ func _physics_process(delta: float) -> void:
 	if estado.no_chao: # No ar, vale o chão de onde saiu.
 		estado.areia = tronco == null and apoio != null and apoio.areia
 		estado.gelo = tronco == null and apoio != null and apoio.escorrega()
+	estado.luas = _luas()
+	estado.buracos = _buracos()
+	if entrada.um_botao and entrada.pular and not estado.no_chao:
+		entrada.perto_do_chao = _perto_do_chao()
 	Movimento.passo(estado, entrada, delta)
 	if _passar_pelos_blocos(delta):
 		return
@@ -311,6 +315,30 @@ func _tentar_pousar_no_tronco(pes_antes: float, delta: float) -> void:
 				return
 
 
+## Indo pousar, a menos de MARGEM_DO_CHAO do chão ou de uma lua.
+func _perto_do_chao() -> bool:
+	var margem := Movimento.MARGEM_DO_CHAO
+	# Na lua se chega de qualquer lado, até subindo.
+	if estado.luas.any(func(c: Vector2) -> bool: return estado.vel.dot(c - position) > 0.0 \
+			and position.distance_to(c) <= Planeta.RAIO + Movimento.MEIO_CORPO + margem):
+		return true
+	if estado.vel.y < 0.0:
+		return false
+	var anda := estado.vel.x * minf(margem / maxf(estado.vel.y, 1.0), 0.1)
+	if test_move(global_transform, Vector2(anda, margem)):
+		return true
+	var abaixo := position + Vector2(anda, margem)
+	for o in objetos.get_children(): # Os troncos não são corpos: pergunta a eles.
+		if o is Cachoeira and not o.saindo:
+			var depois := estado.copiar()
+			depois.pos = abaixo
+			depois.vel.y = maxf(depois.vel.y, 1.0)
+			for t: Tronco in o.troncos:
+				if t.recebe(depois, position.y + Movimento.MEIO_CORPO, 0.0, 0.0):
+					return true
+	return false
+
+
 func no_cipo() -> bool:
 	return is_instance_valid(_cipo) and not _cipo.saindo
 
@@ -364,27 +392,44 @@ func no_planeta() -> bool:
 	return _planeta != null
 
 
-## Entrou no campo de um planetinha?
-func _ser_puxado() -> bool:
-	if not is_instance_valid(_fora_de):
-		_fora_de = null
-	elif position.distance_to(_fora_de.centro_do_planeta()) > Planeta.CAMPO + 5.0:
-		_fora_de = null
+## Os centros das luas que já estão valendo.
+func _luas() -> Array[Vector2]:
+	var centros: Array[Vector2] = []
 	for p: Plataforma in get_tree().get_nodes_in_group(&"planetas"):
-		if p == _fora_de or p.saindo or p.is_queued_for_deletion() or p.idade < Plataforma.TEMPO_SURGINDO:
+		if not p.saindo and not p.is_queued_for_deletion() and p.idade >= Plataforma.TEMPO_SURGINDO:
+			centros.append(p.centro_do_planeta())
+	return centros
+
+
+func _buracos() -> Array[Vector2]:
+	var centros: Array[Vector2] = []
+	for o in objetos.get_children():
+		if o is BuracoNegro and o.puxando():
+			centros.append(o.position)
+	return centros
+
+
+## Encostou em uma lua? Fica em pé nela.
+func _encostar_na_lua() -> bool:
+	for p: Plataforma in get_tree().get_nodes_in_group(&"planetas"):
+		if p.saindo or p.is_queued_for_deletion() or p.idade < Plataforma.TEMPO_SURGINDO \
+				or not Planeta.tocou(position, estado.vel, p.centro_do_planeta()):
 			continue
 		var de := position - p.centro_do_planeta()
-		if de.length() < Planeta.CAMPO:
-			_planeta = p
-			_angulo = de.angle()
-			_distancia = de.length()
-			apoio = null
-			tronco = null
-			estado = Movimento.Estado.new()
-			estado.pos = position
-			velocity = Vector2.ZERO
-			pousou.emit(p)
-			return true
+		_planeta = p
+		_angulo = de.angle()
+		_distancia = de.length()
+		apoio = null
+		tronco = null
+		var olhando := estado.olhando
+		# Apertou pulo um instante antes de encostar: pula assim que pousa.
+		_pulo_guardado = bot == null and estado.buffer > 0.0
+		estado = Movimento.Estado.new()
+		estado.olhando = olhando
+		estado.pos = position
+		velocity = Vector2.ZERO
+		pousou.emit(p)
+		return true
 	return false
 
 
@@ -398,10 +443,12 @@ func _andar_no_planeta(delta: float) -> void:
 	if congelado > 0.0:
 		entrada = Movimento.Entrada.new()
 	var rumo := Vector2.from_angle(_angulo)
-	if entrada.pular or entrada.dash:
+	var guardado := _pulo_guardado
+	_pulo_guardado = false
+	if entrada.pular or entrada.dash or guardado:
 		estado = Movimento.Estado.new()
 		estado.pos = position
-		estado.vel = rumo * Movimento.FORCA_PULO
+		estado.vel = rumo * Planeta.PULO
 		estado.lancado = true
 		if entrada.eixo.x != 0.0:
 			estado.olhando = signf(entrada.eixo.x)
@@ -431,7 +478,6 @@ func _andar_no_planeta(delta: float) -> void:
 
 
 func _deixar_o_planeta() -> void:
-	_fora_de = _planeta if is_instance_valid(_planeta) else null
 	_planeta = null
 	_corpo.rotation = 0.0
 	_corpo.position = Vector2(0, Movimento.MEIO_CORPO)
@@ -692,7 +738,10 @@ func _ler_teclado() -> Movimento.Entrada:
 		signf(Input.get_axis("cima" + teclas, "baixo" + teclas)))
 	e.pular = Input.is_action_just_pressed("pular" + teclas)
 	e.segurando_pulo = Input.is_action_pressed("pular" + teclas)
-	e.dash = Input.is_action_just_pressed("dash" + teclas)
+	e.pessoa = true
+	e.um_botao = dash_no_pulo
+	if not dash_no_pulo:
+		e.dash = Input.is_action_just_pressed("dash" + teclas)
 	return e
 
 

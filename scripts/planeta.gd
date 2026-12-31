@@ -1,12 +1,15 @@
 class_name Planeta
 extends Node2D
-## O planetinha do mundo das estrelas: puxa quem chega perto, a pessoa anda em
-## volta e pula de qualquer ponto. Aqui ficam o desenho e a conta de como sair
+## A lua do mundo das estrelas: chegando perto, a gravidade dela toma aos poucos
+## o lugar da do jogo; encostado, a pessoa anda em volta e pula de qualquer ponto. Aqui ficam o desenho e a conta de como sair
 ## dele e pousar numa plataforma (usada para escolher o lugar dela e pelos bots).
 
 const RAIO := 67.5
-const CAMPO := 150.0 ## Do centro até onde ele puxa.
-const GIRO := 3.65 ## Volta em radianos por segundo, andando nele.
+const CAMPO := 150.0 ## Espaço livre em volta, ao escolher onde as coisas nascem.
+const ALCANCE := 182.0 ## Aqui é 75% e sobe por igual até TODA. Fora disto ela não puxa nada.
+const TODA := 84.5 ## Daqui para dentro é 100% da lua.
+const GIRO := 4.745 ## Volta em radianos por segundo, andando nele.
+const PULO := Movimento.FORCA_PULO * 1.2 ## Mais forte, para a sensação de sair de órbita.
 const PUXAO := 500.0 ## Pixels por segundo até encostar.
 const ANGULOS := 16
 const PASSO := 1.0 / 60.0
@@ -20,7 +23,44 @@ class Rota:
 	var saida := Vector2.ZERO ## Do buraco negro: a direção do dash de saída.
 
 
+## Quanto vale a gravidade da lua ali: 0 fora do alcance, 1 encostado. O resto
+## até 1 é o que sobra da gravidade do jogo.
+static func peso(pos: Vector2, centro: Vector2) -> float:
+	var d := pos.distance_to(centro)
+	if d > ALCANCE + 0.01:
+		return 0.0
+	return clampf(remap(d, TODA, ALCANCE, 1.0, 0.75), 0.75, 1.0)
+
+
+## Encostou na lua indo para dentro dela?
+static func tocou(pos: Vector2, vel: Vector2, centro: Vector2) -> bool:
+	return pos.distance_to(centro) <= RAIO + Movimento.MEIO_CORPO and vel.dot(pos - centro) <= 0.0
+
+
+## Debug: os círculos com a % da gravidade da lua. A tecla G liga e desliga.
+static var mostrar_gravidade := false
+
+
+func _process(_delta: float) -> void:
+	queue_redraw()
+
+
+## Em cada círculo, quanto vale a gravidade da lua para quem tem o meio do
+## corpo naquela linha. Usa a mesma conta do jogo (peso).
+func _desenhar_gravidade() -> void:
+	for raio: float in [TODA, lerpf(TODA, ALCANCE, 1.0 / 3.0), lerpf(TODA, ALCANCE, 2.0 / 3.0), ALCANCE]:
+		var parte := peso(Vector2(0, -raio), Vector2.ZERO)
+		var cor := Color(0.4, 0.75, 1.0).lerp(Color(1.0, 0.85, 0.2), parte)
+		draw_arc(Vector2.ZERO, raio, 0.0, TAU, 96, cor, 1.5, true)
+		var texto := "%d%%" % roundi(parte * 100.0)
+		var canto := Vector2(-24, -raio - 3.0)
+		draw_string_outline(ThemeDB.fallback_font, canto, texto, HORIZONTAL_ALIGNMENT_CENTER, 48, 16, 6, Color(0, 0, 0, 0.8))
+		draw_string(ThemeDB.fallback_font, canto, texto, HORIZONTAL_ALIGNMENT_CENTER, 48, 16, cor)
+
+
 func _draw() -> void:
+	if mostrar_gravidade:
+		_desenhar_gravidade()
 	draw_circle(Vector2.ZERO, RAIO, Color(0.8, 0.8, 0.84))
 	# Lado na sombra, como uma lua iluminada de cima à esquerda.
 	var sombra := PackedVector2Array()
@@ -53,15 +93,21 @@ static func comando(e: Movimento.Estado, destino: Vector2, rota: Rota, t: float)
 
 
 ## Como sair o mais rápido possível: sem dash se der. Null se não há jeito.
-static func rota_para(centro: Vector2, destino: Vector2, largura: float) -> Rota:
+## "setor" e "meia" limitam de que parte do planeta se pula (um ângulo e a
+## folga para cada lado); sem eles vale a volta toda.
+static func rota_para(centro: Vector2, destino: Vector2, largura: float, setor := 0.0, meia := TAU) -> Rota:
 	var lado := 1.0 if destino.x >= centro.x else -1.0
 	var rumos: Array[Vector2] = [Vector2(0, -1), Vector2(lado, -1).normalized(), Vector2(lado, 0)]
+	if destino.y > centro.y + RAIO: # Lá embaixo vale também o dash para baixo.
+		rumos.append_array([Vector2(0, 1), Vector2(lado, 1).normalized()])
 	var melhor: Rota = null
 	for dash: float in [-1.0, 0.15, 0.35]:
 		for rumo: Vector2 in (rumos if dash >= 0.0 else [Vector2.ZERO]):
 			for i in ANGULOS:
 				var r := Rota.new()
 				r.angulo = -PI / 2.0 + TAU * i / ANGULOS
+				if absf(angle_difference(r.angulo, setor)) > meia + 0.01:
+					continue
 				r.dash_em = dash
 				r.dash_rumo = rumo
 				r.tempo = _voar(centro, destino, largura, r)
@@ -76,20 +122,24 @@ static func _voar(centro: Vector2, destino: Vector2, largura: float, rota: Rota)
 	var e := Movimento.Estado.new()
 	var rumo := Vector2.from_angle(rota.angulo)
 	e.pos = centro + rumo * (RAIO + Movimento.MEIO_CORPO)
-	e.vel = rumo * Movimento.FORCA_PULO
+	e.vel = rumo * PULO
 	e.lancado = true
+	e.luas = [centro]
 	return _seguir(e, destino, largura, rota)
 
 
 ## Do buraco negro: sai no dash em uma das oito direções, com mais um dash
 ## guardado. Null se não há jeito.
-static func rota_do_buraco(onde: Vector2, destino: Vector2, largura: float) -> Rota:
+static func rota_do_buraco(onde: Vector2, destino: Vector2, largura: float, com_segundo := true) -> Rota:
 	var lado := 1.0 if destino.x >= onde.x else -1.0
 	var rumos: Array[Vector2] = [Vector2(0, -1), Vector2(lado, -1).normalized(), Vector2(lado, 0)]
 	var saidas: Array[Vector2] = rumos.duplicate()
 	saidas.append_array([Vector2(lado, 1).normalized(), Vector2(0, 1), Vector2(-lado, -1).normalized(), Vector2(-lado, 0)])
 	var melhor: Rota = null
-	for dash: float in [-1.0, 0.36, 0.6]:
+	var tempos: Array[float] = [-1.0]
+	if com_segundo:
+		tempos.append_array([0.36, 0.6])
+	for dash in tempos:
 		for rumo: Vector2 in (rumos if dash >= 0.0 else [Vector2.ZERO]):
 			for saida in saidas:
 				var r := Rota.new()
@@ -125,6 +175,8 @@ static func _seguir(e: Movimento.Estado, destino: Vector2, largura: float, rota:
 		Movimento.passo(e, comando(e, destino, rota, t), PASSO)
 		e.pos += e.vel * PASSO
 		Movimento.limitar_lateral(e)
+		if i > 2 and e.luas.any(func(c: Vector2) -> bool: return tocou(e.pos, e.vel, c)):
+			return -1.0 # Caiu de volta na lua.
 		var pes := e.pos.y + Movimento.MEIO_CORPO
 		if e.vel.y >= 0.0 and antes <= topo + 1.5 and pes >= topo - 0.5 and absf(e.pos.x - destino.x) < largura / 2.0 + 4.0:
 			return t

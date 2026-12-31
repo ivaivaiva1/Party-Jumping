@@ -7,6 +7,11 @@ extends Entidade
 enum Fase { ENGOLINDO, SUMIDO, SOLTANDO }
 
 const RAIO := 32.0 ## Alcance do toque.
+## Zona de gravidade, como a da lua: na borda já vale 75% e sobe até 100%.
+const ALCANCE := 140.0
+const TODA := 70.0 ## Daqui para dentro é 100% do buraco.
+const PUXAO := 450.0 ## Pixels por segundo para o meio, dentro do 100%.
+const RAIO_DESENHADO := RAIO * 0.55 ## O círculo preto.
 const ESPERA_NO_COMECO := 1.0 ## Segundos sumido na dificuldade mínima (20)...
 const ESPERA_NO_TETO := 0.2 ## ...e na máxima (80).
 const ABERTO_NA_SAIDA := 0.6 ## Quanto fica na tela depois de soltar.
@@ -22,6 +27,25 @@ var dentro: Array[Node] = []
 
 var _desde_o_estouro := -1.0
 var _chegando := false ## Nascendo: a batida vem antes e ainda não engole.
+
+
+## Quanto vale a gravidade do buraco ali: 0 fora da zona.
+static func peso(pos: Vector2, centro: Vector2) -> float:
+	var d := pos.distance_to(centro)
+	if d > ALCANCE + 0.01:
+		return 0.0
+	return clampf(remap(d, TODA, ALCANCE, 1.0, 0.75), 0.75, 1.0)
+
+
+## O corpo encostou no círculo preto?
+func encosta(pos: Vector2) -> bool:
+	var meio := Vector2(Movimento.MEIO_CORPO, Movimento.MEIO_CORPO)
+	return (position - pos).clamp(-meio, meio).distance_to(position - pos) <= RAIO_DESENHADO + 1.0
+
+
+## Só puxa enquanto está na tela esperando alguém entrar.
+func puxando() -> bool:
+	return fase == Fase.ENGOLINDO and not _chegando and not saindo
 
 
 ## Começa a batida que avisa onde ele vai aparecer, `segundos` antes.
@@ -63,13 +87,10 @@ func _draw() -> void:
 		if _desde_o_estouro >= 0.0:
 			_desenhar_estouro(onde)
 		return
-	var pulso := 1.0 + sin(idade * 5.0) * 0.06
-	draw_circle(Vector2.ZERO, RAIO * pulso, Color(0.55, 0.3, 0.95, 0.35))
-	for i in 3: # Braços girando para dentro.
-		var inicio := idade * 4.0 + TAU * i / 3.0
-		draw_arc(Vector2.ZERO, (RAIO - 6.0) * pulso, inicio, inicio + 1.5, 12, Color(1.0, 0.93, 0.6), 3.0, true)
-	draw_circle(Vector2.ZERO, RAIO * 0.55, Color(0.02, 0.0, 0.06))
-	draw_arc(Vector2.ZERO, RAIO * 0.55, 0.0, TAU, 32, Color(0.8, 0.65, 1.0), 2.0, true)
+	if Planeta.mostrar_gravidade and puxando():
+		_desenhar_gravidade()
+	draw_circle(Vector2.ZERO, RAIO_DESENHADO, Color(0.02, 0.0, 0.06))
+	draw_arc(Vector2.ZERO, RAIO_DESENHADO, 0.0, TAU, 32, Color(0.8, 0.65, 1.0), 2.0, true)
 	if fase == Fase.SOLTANDO:
 		_desenhar_miras()
 	# Os destroços da batida ainda voam por cima dele.
@@ -83,14 +104,25 @@ func _desenhar_miras() -> void:
 		var j: Jogador = dentro[i]
 		if not is_instance_valid(j) or not j.ativo or not j.no_buraco():
 			continue
-		if j.mira == Vector2.ZERO: # Ainda sem direção: um ponto girando.
-			draw_circle(Vector2.from_angle(idade * 4.0 + PI * i) * (RAIO + 8.0), 5.0, j.cor)
+		if j.mira == Vector2.ZERO: # Ainda sem direção.
 			continue
 		var rumo := j.mira.normalized()
 		var ponta := rumo * (RAIO + 30.0)
 		var lado := rumo.orthogonal() * 9.0
 		draw_line(rumo * RAIO * 0.6, ponta - rumo * 10.0, j.cor, 6.0)
 		draw_colored_polygon(PackedVector2Array([ponta + rumo * 4.0, ponta - rumo * 12.0 + lado, ponta - rumo * 12.0 - lado]), j.cor)
+
+
+## Debug (tecla G), igual ao da lua: a % da gravidade em cada círculo.
+func _desenhar_gravidade() -> void:
+	for raio: float in [TODA, lerpf(TODA, ALCANCE, 0.5), ALCANCE]:
+		var parte := peso(Vector2(0, -raio), Vector2.ZERO)
+		var cor := Color(0.4, 0.75, 1.0).lerp(Color(1.0, 0.85, 0.2), parte)
+		draw_arc(Vector2.ZERO, raio, 0.0, TAU, 96, cor, 1.5, true)
+		var texto := "%d%%" % roundi(parte * 100.0)
+		var canto := Vector2(-24, -raio - 3.0)
+		draw_string_outline(ThemeDB.fallback_font, canto, texto, HORIZONTAL_ALIGNMENT_CENTER, 48, 16, 6, Color(0, 0, 0, 0.8))
+		draw_string(ThemeDB.fallback_font, canto, texto, HORIZONTAL_ALIGNMENT_CENTER, 48, 16, cor)
 
 
 ## Um quadrado na grade de "pixels" em volta de `centro`.
